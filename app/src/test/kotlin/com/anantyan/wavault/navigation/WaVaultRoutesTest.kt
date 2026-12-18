@@ -1,0 +1,39 @@
+package com.anantyan.wavault.navigation
+
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class WaVaultRoutesTest {
+
+    @Test
+    fun chatDetailRoute_roundTripsRoomIdAndOptionalTargetMessageId() {
+        val withoutTarget = ChatDetailRoute(roomId = 42L)
+        val decodedWithoutTarget = Json.decodeFromString<ChatDetailRoute>(Json.encodeToString(withoutTarget))
+        assertEquals(42L, decodedWithoutTarget.roomId)
+        assertNull(decodedWithoutTarget.targetMessageId)
+
+        val withTarget = ChatDetailRoute(roomId = 42L, targetMessageId = 9001L)
+        val decodedWithTarget = Json.decodeFromString<ChatDetailRoute>(Json.encodeToString(withTarget))
+        assertEquals(42L, decodedWithTarget.roomId)
+        assertEquals(9001L, decodedWithTarget.targetMessageId)
+        assertEquals(withTarget, decodedWithTarget)
+    }
+
+    @Test
+    fun searchAndSingletonRoutes_roundTripCleanly() {
+        val globalSearch = SearchRoute()
+        val decodedGlobal = Json.decodeFromString<SearchRoute>(Json.encodeToString(globalSearch))
+        assertNull(decodedGlobal.roomId)
+
+        val scopedSearch = SearchRoute(roomId = 15L)
+        val decodedScoped = Json.decodeFromString<SearchRoute>(Json.encodeToString(scopedSearch))
+        assertEquals(15L, decodedScoped.roomId)
+
+        assertEquals(HomeRoute, Json.decodeFromString<HomeRoute>(Json.encodeToString(HomeRoute)))
+        assertEquals(AnalyticsRoute, Json.decodeFromString<AnalyticsRoute>(Json.encodeToString(AnalyticsRoute)))
+        assertEquals(SettingsRoute, Json.decodeFromString<SettingsRoute>(Json.encodeToString(SettingsRoute)))
+    }
+}
