@@ -229,9 +229,10 @@ class ChatDetailViewModel @Inject constructor(
         const val JUMP_CONTEXT_PADDING = 15
         const val HIGHLIGHT_DURATION_MS = 1_800L
 
+        private val indonesianLocale = Locale.forLanguageTag("id-ID")
         private val messageTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
-        private val headerSameYearFormatter = DateTimeFormatter.ofPattern("d MMMM", Locale.ENGLISH)
-        private val headerFullDateFormatter = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
+        private val headerSameYearFormatter = DateTimeFormatter.ofPattern("d MMMM", indonesianLocale)
+        private val headerFullDateFormatter = DateTimeFormatter.ofPattern("d MMM yyyy", indonesianLocale)
 
         private val lightSenderPalette = listOf(
             Color(0xFF1F6A5F),
@@ -284,8 +285,8 @@ class ChatDetailViewModel @Inject constructor(
         }
 
         internal fun formatDateHeader(date: LocalDate, today: LocalDate): String = when (date) {
-            today -> "Today"
-            today.minusDays(1) -> "Yesterday"
+            today -> "Hari ini"
+            today.minusDays(1) -> "Kemarin"
             else -> if (date.year == today.year) {
                 date.format(headerSameYearFormatter)
             } else {

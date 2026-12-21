@@ -66,7 +66,7 @@ WaVault/
 ├── app/                   # Application shell, Hilt root, MainActivity, NavHost & type-safe routes
 ├── core/
 │   ├── model/             # Pure Kotlin domain models & parser contracts (JVM)
-│   ├── parser/            # Pure Kotlin streaming WhatsApp transcript & ZIP parser (JVM)
+│   ├── native/            # Rust + UniFFI native ZIP extractor, transcript parser & SHA-256 dedup (Android)
 │   ├── database/          # Room database, Entities, FTS4, DAOs & PagingSource (Android)
 │   ├── datastore/         # DataStore Preferences for vault settings & privacy flags (Android)
 │   ├── media/             # Local media file storage & Media3 ExoPlayer helpers (Android)
@@ -104,12 +104,14 @@ Implemented local persistence schema in `:core:database` (`WaVaultDatabase`, ver
 Run all verification checks from the project root using the Gradle wrapper (also enforced via `.github/workflows/android-ci.yml`):
 
 ```powershell
-.\gradlew.bat :core:model:test :core:parser:test testDebugUnitTest assembleDebug assembleRelease lint --console=plain
+cargo test --manifest-path rust/wavault_core/Cargo.toml
+.\gradlew.bat :core:native:buildRustLibs --console=plain
+.\gradlew.bat :core:model:test :core:native:testDebugUnitTest testDebugUnitTest assembleDebug assembleRelease lint --console=plain
 ```
 
 ### Automated GitHub Actions CI/CD & Auto-Tagging
 Every push to `main` (and manual `workflow_dispatch` trigger) runs `.github/workflows/android-ci.yml`:
-1. **`verify` job**: Runs `:core:model:test`, `:core:parser:test`, `testDebugUnitTest`, and Android `lint`.
+1. **`verify` job**: Runs `cargo test`, builds Rust `.so` libraries + UniFFI bindings via `:core:native:buildRustLibs`, then runs `:core:model:test`, `:core:native:testDebugUnitTest`, `testDebugUnitTest`, and Android `lint`.
 2. **`build-and-release` job**:
    - Reads the latest `v*.*.*` git tag and automatically computes the next semantic version (`v1.0.0` initially, then bumping `patch` by default — or `minor`/`major` via manual workflow dispatch) with monotonic `versionCode = MAJOR * 10000 + MINOR * 100 + PATCH`.
    - Builds both `assembleDebug` and `assembleRelease` (`WaVault-<tag>-debug.apk` and `WaVault-<tag>-release.apk`) plus `SHA256SUMS.txt`.

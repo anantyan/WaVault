@@ -24,7 +24,7 @@ fun ChatBubbleSurface(
         RoundedCornerShape(
             topStart = outer,
             topEnd = if (isGroupedWithPrevious) tail else outer,
-            bottomEnd = if (isGroupedWithNext) tail else tail,
+            bottomEnd = if (isGroupedWithNext) tail else outer,
             bottomStart = outer,
         )
     } else {
@@ -32,7 +32,7 @@ fun ChatBubbleSurface(
             topStart = if (isGroupedWithPrevious) tail else outer,
             topEnd = outer,
             bottomEnd = outer,
-            bottomStart = if (isGroupedWithNext) tail else tail,
+            bottomStart = if (isGroupedWithNext) tail else outer,
         )
     }
 

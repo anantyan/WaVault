@@ -26,10 +26,11 @@ import androidx.navigation.toRoute
 import com.anantyan.wavault.core.ui.component.EmptyStateView
 import com.anantyan.wavault.core.ui.motion.WaVaultMotion
 import com.anantyan.wavault.feature.analytics.AnalyticsScreen
-import com.anantyan.wavault.settings.SettingsScreen
+import com.anantyan.wavault.feature.chatdetail.AttachmentViewerScreen
 import com.anantyan.wavault.feature.chatdetail.ChatDetailScreen
 import com.anantyan.wavault.feature.home.HomeScreen
 import com.anantyan.wavault.feature.search.SearchScreen
+import com.anantyan.wavault.settings.SettingsScreen
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
@@ -57,7 +58,12 @@ fun WaVaultNavHost(
             composable<HomeRoute> {
                 val navigator = rememberListDetailPaneScaffoldNavigator<Long>()
                 val coroutineScope = rememberCoroutineScope()
-                val selectedRoomId = navigator.currentDestination?.contentKey
+                val isSinglePaneLayout = navigator.scaffoldDirective.maxHorizontalPartitions == 1
+                val selectedRoomId = if (isSinglePaneLayout) {
+                    null
+                } else {
+                    navigator.currentDestination?.contentKey
+                }
                 val isSinglePane = navigator.scaffoldValue[ListDetailPaneScaffoldRole.List] == PaneAdaptedValue.Hidden
 
                 NavigableListDetailPaneScaffold(
@@ -70,8 +76,14 @@ fun WaVaultNavHost(
                             HomeScreen(
                                 selectedRoomId = selectedRoomId,
                                 onOpenRoom = { roomId ->
-                                    coroutineScope.launch {
-                                        navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, roomId)
+                                    if (isSinglePaneLayout) {
+                                        navController.navigate(ChatDetailRoute(roomId = roomId)) {
+                                            launchSingleTop = true
+                                        }
+                                    } else {
+                                        coroutineScope.launch {
+                                            navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, roomId)
+                                        }
                                     }
                                 },
                                 onRoomDeleted = { deletedId ->
@@ -116,6 +128,15 @@ fun WaVaultNavHost(
                                             launchSingleTop = true
                                         }
                                     },
+                                    onOpenAttachment = { kind, file, sender ->
+                                        navController.navigate(
+                                            AttachmentViewerRoute(
+                                                kind = kind,
+                                                filePath = file.absolutePath,
+                                                sender = sender,
+                                            ),
+                                        )
+                                    },
                                     onNavigateBack = {
                                         coroutineScope.launch {
                                             navigator.navigateBack()
@@ -141,6 +162,25 @@ fun WaVaultNavHost(
                             launchSingleTop = true
                         }
                     },
+                    onOpenAttachment = { kind, file, sender ->
+                        navController.navigate(
+                            AttachmentViewerRoute(
+                                kind = kind,
+                                filePath = file.absolutePath,
+                                sender = sender,
+                            ),
+                        )
+                    },
+                    onNavigateBack = { navController.popBackStack() },
+                )
+            }
+
+            composable<AttachmentViewerRoute> { backStackEntry ->
+                val route = backStackEntry.toRoute<AttachmentViewerRoute>()
+                AttachmentViewerScreen(
+                    kind = route.kind,
+                    filePath = route.filePath,
+                    sender = route.sender,
                     onNavigateBack = { navController.popBackStack() },
                 )
             }
@@ -174,6 +214,7 @@ fun WaVaultNavHost(
                     },
                 )
             }
+
             composable<SettingsRoute> {
                 SettingsScreen(
                     onNavigateBack = { navController.popBackStack() },

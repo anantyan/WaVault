@@ -1,0 +1,5 @@
+-keep class com.sun.jna.** { *; }
+-keepclassmembers class * extends com.sun.jna.Structure { *; }
+-keepclassmembers class * extends com.sun.jna.PointerType { *; }
+-keep class com.anantyan.wavault.core.nativeengine.ffi.** { *; }
+-dontwarn java.awt.**

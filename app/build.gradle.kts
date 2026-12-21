@@ -81,7 +81,7 @@ dependencies {
 
     implementation(project(":core:ui"))
     implementation(project(":core:model"))
-    implementation(project(":core:parser"))
+    implementation(project(":core:native"))
     implementation(project(":core:database"))
     implementation(project(":core:datastore"))
     implementation(project(":core:media"))

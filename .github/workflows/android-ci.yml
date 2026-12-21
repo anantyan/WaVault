@@ -43,8 +43,36 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
 
+      - name: Set up Rust toolchain with Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/wavault_core
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@cargo-ndk
+
+      - name: Run Rust unit tests
+        run: cargo test --manifest-path rust/wavault_core/Cargo.toml
+
+      - name: Build Rust native libraries and UniFFI bindings
+        run: |
+          set -euo pipefail
+          if [ -d "${ANDROID_HOME:-}/ndk/27.0.12077973" ]; then
+            export ANDROID_NDK_HOME="${ANDROID_HOME}/ndk/27.0.12077973"
+          elif [ -n "${ANDROID_NDK_LATEST_HOME:-}" ] && [ -d "${ANDROID_NDK_LATEST_HOME}" ]; then
+            export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME}"
+          elif [ -d "${ANDROID_HOME:-}/ndk" ]; then
+            export ANDROID_NDK_HOME="$(ls -d "${ANDROID_HOME}"/ndk/* | sort -V | tail -n 1)"
+          fi
+          ./gradlew :core:native:buildRustLibs --no-daemon --console=plain
+
       - name: Run unit tests and Android Lint
-        run: ./gradlew :core:model:test :core:parser:test testDebugUnitTest lint --no-daemon --console=plain
+        run: ./gradlew :core:model:test :core:native:testDebugUnitTest testDebugUnitTest lint --no-daemon --console=plain
 
   build-and-release:
     needs: verify
@@ -67,6 +95,31 @@ jobs:
 
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
+
+      - name: Set up Rust toolchain with Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/wavault_core
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@cargo-ndk
+
+      - name: Build Rust native libraries and UniFFI bindings
+        run: |
+          set -euo pipefail
+          if [ -d "${ANDROID_HOME:-}/ndk/27.0.12077973" ]; then
+            export ANDROID_NDK_HOME="${ANDROID_HOME}/ndk/27.0.12077973"
+          elif [ -n "${ANDROID_NDK_LATEST_HOME:-}" ] && [ -d "${ANDROID_NDK_LATEST_HOME}" ]; then
+            export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME}"
+          elif [ -d "${ANDROID_HOME:-}/ndk" ]; then
+            export ANDROID_NDK_HOME="$(ls -d "${ANDROID_HOME}"/ndk/* | sort -V | tail -n 1)"
+          fi
+          ./gradlew :core:native:buildRustLibs --no-daemon --console=plain
 
       - name: Compute automatic semantic version tag
         id: version

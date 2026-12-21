@@ -15,3 +15,6 @@
 -keep class com.anantyan.wavault.navigation.*$$serializer {
     *;
 }
+-keep enum com.anantyan.wavault.core.model.AttachmentViewerKind {
+    *;
+}

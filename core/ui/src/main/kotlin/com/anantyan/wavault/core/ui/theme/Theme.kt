@@ -8,8 +8,12 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+
+val LocalWaVaultDarkTheme = staticCompositionLocalOf { false }
 
 val WaVaultShapes = Shapes(
     extraSmall = RoundedCornerShape(4.dp),
@@ -35,10 +39,12 @@ fun WaVaultTheme(
         else -> WaVaultLightColorScheme
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = WaVaultTypography,
-        shapes = WaVaultShapes,
-        content = content,
-    )
+    CompositionLocalProvider(LocalWaVaultDarkTheme provides darkTheme) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = WaVaultTypography,
+            shapes = WaVaultShapes,
+            content = content,
+        )
+    }
 }

@@ -82,6 +82,11 @@ import kotlinx.coroutines.flow.emptyFlow
 import java.text.NumberFormat
 import java.util.Locale
 
+private val INDONESIAN_LOCALE: Locale = Locale.forLanguageTag("id-ID")
+private val INDONESIAN_INTEGER_FORMAT: ThreadLocal<NumberFormat> = ThreadLocal.withInitial {
+    NumberFormat.getIntegerInstance(INDONESIAN_LOCALE)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
@@ -561,4 +566,4 @@ private fun ChatRoomCard(
 }
 
 private fun formatHomeCount(value: Int): String =
-    NumberFormat.getIntegerInstance(Locale.forLanguageTag("id-ID")).format(value)
+    INDONESIAN_INTEGER_FORMAT.get()?.format(value) ?: value.toString()

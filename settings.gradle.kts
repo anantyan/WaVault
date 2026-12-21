@@ -30,7 +30,7 @@ rootProject.name = "WaVault"
 
 include(":app")
 include(":core:model")
-include(":core:parser")
+include(":core:native")
 include(":core:database")
 include(":core:datastore")
 include(":core:media")

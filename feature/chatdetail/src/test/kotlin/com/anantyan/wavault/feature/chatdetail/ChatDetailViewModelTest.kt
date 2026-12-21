@@ -201,7 +201,7 @@ class ChatDetailViewModelTest {
             today = dec25,
         )
         assertNotNull(dec25Header)
-        assertEquals("Today", dec25Header?.label)
+        assertEquals("Hari ini", dec25Header?.label)
 
         val dec24Header = ChatDetailViewModel.buildDescendingDateHeader(
             before = msgDec24Oldest,
@@ -210,7 +210,22 @@ class ChatDetailViewModelTest {
             today = dec25,
         )
         assertNotNull(dec24Header)
-        assertEquals("Yesterday", dec24Header?.label)
+        assertEquals("Kemarin", dec24Header?.label)
+
+        assertEquals(
+            "17 Agustus",
+            ChatDetailViewModel.formatDateHeader(
+                date = LocalDate.of(2024, 8, 17),
+                today = dec25,
+            ),
+        )
+        assertEquals(
+            "17 Agu 2023",
+            ChatDetailViewModel.formatDateHeader(
+                date = LocalDate.of(2023, 8, 17),
+                today = dec25,
+            ),
+        )
     }
 
     @Test

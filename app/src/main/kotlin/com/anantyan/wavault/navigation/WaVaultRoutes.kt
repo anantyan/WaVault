@@ -1,5 +1,6 @@
 package com.anantyan.wavault.navigation
 
+import com.anantyan.wavault.core.model.AttachmentViewerKind
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -9,6 +10,13 @@ data object HomeRoute
 data class ChatDetailRoute(
     val roomId: Long,
     val targetMessageId: Long? = null,
+)
+
+@Serializable
+data class AttachmentViewerRoute(
+    val kind: AttachmentViewerKind,
+    val filePath: String,
+    val sender: String? = null,
 )
 
 @Serializable

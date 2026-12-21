@@ -27,9 +27,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -106,17 +107,22 @@ class MainActivity : FragmentActivity() {
                 ThemeMode.DARK -> true
             }
 
-            LaunchedEffect(prefs != null, darkTheme) {
-                if (prefs == null) return@LaunchedEffect
-                val barStyle = if (darkTheme) {
-                    SystemBarStyle.dark(Color.TRANSPARENT)
-                } else {
-                    SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+            val lastSystemBarKey = remember { arrayOfNulls<Pair<Boolean, Boolean>>(1) }
+            val ready = prefs != null
+            SideEffect {
+                val targetKey = ready to darkTheme
+                if (ready && lastSystemBarKey[0] != targetKey) {
+                    lastSystemBarKey[0] = targetKey
+                    val barStyle = if (darkTheme) {
+                        SystemBarStyle.dark(Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    }
+                    enableEdgeToEdge(
+                        statusBarStyle = barStyle,
+                        navigationBarStyle = barStyle,
+                    )
                 }
-                enableEdgeToEdge(
-                    statusBarStyle = barStyle,
-                    navigationBarStyle = barStyle,
-                )
             }
 
             val baseDensity = LocalDensity.current

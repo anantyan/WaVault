@@ -1,5 +1,6 @@
 package com.anantyan.wavault.navigation
 
+import com.anantyan.wavault.core.model.AttachmentViewerKind
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -35,5 +36,18 @@ class WaVaultRoutesTest {
         assertEquals(HomeRoute, Json.decodeFromString<HomeRoute>(Json.encodeToString(HomeRoute)))
         assertEquals(AnalyticsRoute, Json.decodeFromString<AnalyticsRoute>(Json.encodeToString(AnalyticsRoute)))
         assertEquals(SettingsRoute, Json.decodeFromString<SettingsRoute>(Json.encodeToString(SettingsRoute)))
+    }
+
+    @Test
+    fun attachmentViewerRoute_roundTripsAllKindsAndOptionalSender() {
+        AttachmentViewerKind.entries.forEachIndexed { idx, kind ->
+            val route = AttachmentViewerRoute(
+                kind = kind,
+                filePath = "/data/user/0/com.anantyan.wavault/files/chats/1/item_$idx.dat",
+                sender = if (idx % 2 == 0) "Honey Bee Dilla" else null,
+            )
+            val decoded = Json.decodeFromString<AttachmentViewerRoute>(Json.encodeToString(route))
+            assertEquals(route, decoded)
+        }
     }
 }

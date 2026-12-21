@@ -13,7 +13,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 
 object WaVaultMotion {
@@ -30,35 +32,35 @@ object WaVaultMotion {
     )
 
     fun screenEnterTransition(): EnterTransition =
-        slideInHorizontally(
+        slideInVertically(
             animationSpec = tween(ScreenSlideDurationMs, easing = FastOutSlowInEasing),
-        ) { fullWidth -> fullWidth / 6 } + fadeIn(tween(ScreenEnterFadeMs))
+        ) { fullHeight -> fullHeight / 5 } + fadeIn(tween(ScreenEnterFadeMs))
 
     fun screenExitTransition(): ExitTransition =
-        slideOutHorizontally(
+        slideOutVertically(
             animationSpec = tween(ScreenSlideDurationMs, easing = FastOutSlowInEasing),
-        ) { fullWidth -> -fullWidth / 12 } +
+        ) { fullHeight -> -fullHeight / 16 } +
             fadeOut(tween(ScreenExitFadeMs, delayMillis = ScreenExitFadeDelayMs))
 
     fun screenPopEnterTransition(): EnterTransition =
-        slideInHorizontally(
+        slideInVertically(
             animationSpec = tween(ScreenSlideDurationMs, easing = FastOutSlowInEasing),
-        ) { fullWidth -> -fullWidth / 12 } + fadeIn(tween(160))
+        ) { fullHeight -> -fullHeight / 16 } + fadeIn(tween(160))
 
     fun screenPopExitTransition(): ExitTransition =
-        slideOutHorizontally(
+        slideOutVertically(
             animationSpec = tween(ScreenSlideDurationMs, easing = FastOutSlowInEasing),
-        ) { fullWidth -> fullWidth / 6 } + fadeOut(tween(ScreenEnterFadeMs))
+        ) { fullHeight -> fullHeight / 4 } + fadeOut(tween(ScreenEnterFadeMs))
 
     fun paneEnterTransition(): EnterTransition =
-        slideInHorizontally(
+        slideInVertically(
             animationSpec = tween(240, easing = FastOutSlowInEasing),
-        ) { fullWidth -> fullWidth / 8 } + fadeIn(tween(160))
+        ) { fullHeight -> fullHeight / 8 } + fadeIn(tween(160))
 
     fun paneExitTransition(): ExitTransition =
-        slideOutHorizontally(
+        slideOutVertically(
             animationSpec = tween(240, easing = FastOutSlowInEasing),
-        ) { fullWidth -> -fullWidth / 10 } + fadeOut(tween(120, delayMillis = 80))
+        ) { fullHeight -> fullHeight / 8 } + fadeOut(tween(120, delayMillis = 80))
 
     fun overlayEnterTransition(): EnterTransition =
         scaleIn(

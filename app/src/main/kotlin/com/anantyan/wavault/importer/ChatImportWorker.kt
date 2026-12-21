@@ -21,14 +21,14 @@ import com.anantyan.wavault.core.database.entity.ChatMessageEntity
 import com.anantyan.wavault.core.database.entity.ChatRoomEntity
 import com.anantyan.wavault.core.model.ImportState
 import com.anantyan.wavault.core.model.ImportWorkKeys
-import com.anantyan.wavault.core.parser.SafeZipExtractor
-import com.anantyan.wavault.core.parser.StreamingWhatsAppParser
+import com.anantyan.wavault.core.nativeengine.ArchiveImportDataSource
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.TimeZone
 
 @HiltWorker
 class ChatImportWorker @AssistedInject constructor(
@@ -36,6 +36,7 @@ class ChatImportWorker @AssistedInject constructor(
     @Assisted workerParams: WorkerParameters,
     private val chatRoomDao: ChatRoomDao,
     private val chatMessageDao: ChatMessageDao,
+    private val archiveImportDataSource: ArchiveImportDataSource,
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
@@ -81,7 +82,7 @@ class ChatImportWorker @AssistedInject constructor(
 
             val (chatTxtFile, effectiveMediaDir) = if (primaryFile.extension.equals("zip", ignoreCase = true)) {
                 runCatching { setForeground(createForegroundInfo("Extracting archive...")) }
-                val extracted = SafeZipExtractor().extract(primaryFile, destMediaDir)
+                val extracted = archiveImportDataSource.extractZip(primaryFile, destMediaDir)
                 extracted.chatTxtFile to (extracted.chatTxtFile.parentFile ?: destMediaDir)
             } else {
                 stagingDir.listFiles()?.forEach { file ->
@@ -101,31 +102,33 @@ class ChatImportWorker @AssistedInject constructor(
             runCatching { setForeground(createForegroundInfo("Importing messages...")) }
 
             var savedMessages = 0
-            val parser = StreamingWhatsAppParser()
-            val summary = chatTxtFile.bufferedReader(Charsets.UTF_8).use { reader ->
-                parser.parse(reader, batchSize = StreamingWhatsAppParser.DEFAULT_BATCH_SIZE) { batch ->
-                    val entities = batch.map { msg ->
-                        ChatMessageEntity(
-                            roomId = roomId,
-                            sequenceIndex = msg.sequenceIndex,
-                            timestampRaw = msg.timestampRaw,
-                            timestampEpoch = msg.timestampEpoch,
-                            sender = msg.sender,
-                            content = msg.content,
-                            mediaRelativePath = msg.mediaRelativePath,
-                            mediaType = msg.mediaType,
-                        )
-                    }
-                    chatMessageDao.insertBatch(entities)
-                    savedMessages += entities.size
-                    setProgress(
-                        workDataOf(
-                            ImportWorkKeys.KEY_STATE to ImportState.PARSING.name,
-                            ImportWorkKeys.KEY_ROOM_ID to roomId,
-                            ImportWorkKeys.KEY_SAVED_MESSAGES to savedMessages,
-                        ),
+            val summary = archiveImportDataSource.parseTranscript(
+                transcriptFile = chatTxtFile,
+                mediaDir = effectiveMediaDir,
+                zoneId = TimeZone.getDefault().id,
+                batchSize = ArchiveImportDataSource.DEFAULT_BATCH_SIZE,
+            ) { batch ->
+                val entities = batch.map { msg ->
+                    ChatMessageEntity(
+                        roomId = roomId,
+                        sequenceIndex = msg.sequenceIndex,
+                        timestampRaw = msg.timestampRaw,
+                        timestampEpoch = msg.timestampEpoch,
+                        sender = msg.sender,
+                        content = msg.content,
+                        mediaRelativePath = msg.mediaRelativePath,
+                        mediaType = msg.mediaType,
                     )
                 }
+                chatMessageDao.insertBatch(entities)
+                savedMessages += entities.size
+                setProgress(
+                    workDataOf(
+                        ImportWorkKeys.KEY_STATE to ImportState.PARSING.name,
+                        ImportWorkKeys.KEY_ROOM_ID to roomId,
+                        ImportWorkKeys.KEY_SAVED_MESSAGES to savedMessages,
+                    ),
+                )
             }
 
             if (summary.parsedMessages == 0) {

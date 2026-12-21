@@ -1,0 +1,3 @@
+[bindings.kotlin]
+package_name = "com.anantyan.wavault.core.nativeengine.ffi"
+cdylib_name = "wavault_core"
