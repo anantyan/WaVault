@@ -103,16 +103,41 @@ class ChatImportEnqueuer @Inject constructor(
         }
     }.getOrNull()
 
-    private fun deriveRoomTitle(rawStem: String): String {
-        val cleaned = rawStem
-            .removePrefix("WhatsApp Chat with ")
-            .removePrefix("WhatsApp Chat - ")
-            .removePrefix("Chat WhatsApp dengan ")
-            .trim()
-        return if (cleaned.isEmpty() || cleaned.equals("_chat", ignoreCase = true)) {
-            "Imported Chat"
-        } else {
-            cleaned
+    companion object {
+        const val FALLBACK_TITLE = "Imported Chat"
+
+        private val EXPORT_PREFIX_REGEX = Regex(
+            pattern = "^(?:whatsapp\\s+chat\\s+(?:with|-)|chat\\s+whatsapp\\s+(?:dengan|-))\\s*",
+            option = RegexOption.IGNORE_CASE,
+        )
+        private val COPY_SUFFIX_REGEX = Regex(
+            pattern = "(?:\\s*\\([1-9]\\d?\\)|\\s*-\\s*copy(?:\\s*\\([1-9]\\d?\\))?)+$",
+            option = RegexOption.IGNORE_CASE,
+        )
+        private val WHITESPACE_REGEX = Regex("\\s+")
+        private val FALLBACK_STEM_REGEX = Regex("^import_\\d+$", RegexOption.IGNORE_CASE)
+
+        internal fun deriveRoomTitle(rawStem: String): String {
+            val withoutPrefix = rawStem.replace(EXPORT_PREFIX_REGEX, "")
+            val withoutCopySuffix = withoutPrefix.replace(COPY_SUFFIX_REGEX, "")
+            val cleaned = withoutCopySuffix.replace(WHITESPACE_REGEX, " ").trim()
+            return if (
+                cleaned.isEmpty() ||
+                cleaned.equals("_chat", ignoreCase = true) ||
+                FALLBACK_STEM_REGEX.matches(cleaned)
+            ) {
+                FALLBACK_TITLE
+            } else {
+                cleaned
+            }
+        }
+
+        internal fun canonicalTitleKey(title: String): String? {
+            val normalized = title.replace(WHITESPACE_REGEX, " ").trim().lowercase(Locale.ROOT)
+            if (normalized.isEmpty() || normalized == FALLBACK_TITLE.lowercase(Locale.ROOT)) {
+                return null
+            }
+            return normalized
         }
     }
 }

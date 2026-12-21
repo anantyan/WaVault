@@ -55,6 +55,42 @@ pub enum NativeMediaType {
     Other,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum NativeDeltaStatus {
+    UpToDate,
+    Compatible,
+    Incompatible,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NativeMessageAnchor {
+    pub sequence_index: i32,
+    pub timestamp_epoch: i64,
+    pub sender: Option<String>,
+    pub content: String,
+    pub media_relative_path: Option<String>,
+    pub media_type: NativeMediaType,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NativeDeltaConfig {
+    pub existing_message_count: i32,
+    pub existing_media_message_count: i32,
+    pub first_message: NativeMessageAnchor,
+    pub tail_messages: Vec<NativeMessageAnchor>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NativeDeltaProbeResult {
+    pub status: NativeDeltaStatus,
+    pub total_messages: i32,
+    pub new_messages: i32,
+    pub processed_lines: i32,
+    pub last_message_preview: Option<String>,
+    pub last_message_epoch: i64,
+    pub skipped_duplicates: i32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct NativeExtractedArchive {
     pub chat_txt_path: String,
@@ -100,10 +136,78 @@ pub fn extract_whatsapp_zip(
 }
 
 #[uniffi::export]
+pub fn extract_whatsapp_zip_incremental(
+    zip_path: String,
+    dest_dir: String,
+) -> Result<NativeExtractedArchive, NativeArchiveError> {
+    if zip_path.trim().is_empty() || dest_dir.trim().is_empty() {
+        return Err(NativeArchiveError::InvalidArgument {
+            reason: "zip_path and dest_dir must not be blank".to_string(),
+        });
+    }
+    zip_extract::extract_zip_file_incremental(
+        std::path::Path::new(&zip_path),
+        std::path::Path::new(&dest_dir),
+    )
+}
+
+#[uniffi::export]
+pub fn extract_whatsapp_transcript_only(
+    zip_path: String,
+    dest_dir: String,
+) -> Result<String, NativeArchiveError> {
+    if zip_path.trim().is_empty() || dest_dir.trim().is_empty() {
+        return Err(NativeArchiveError::InvalidArgument {
+            reason: "zip_path and dest_dir must not be blank".to_string(),
+        });
+    }
+    zip_extract::extract_transcript_only_file(
+        std::path::Path::new(&zip_path),
+        std::path::Path::new(&dest_dir),
+    )
+}
+
+#[uniffi::export]
+pub fn probe_whatsapp_delta(
+    transcript_path: String,
+    media_dir: Option<String>,
+    zone_id: String,
+    config: NativeDeltaConfig,
+) -> Result<NativeDeltaProbeResult, NativeArchiveError> {
+    if transcript_path.trim().is_empty() {
+        return Err(NativeArchiveError::InvalidArgument {
+            reason: "transcript_path must not be blank".to_string(),
+        });
+    }
+    let file = std::fs::File::open(&transcript_path).map_err(|e| NativeArchiveError::IoError {
+        reason: format!("Failed to open transcript '{transcript_path}': {e}"),
+    })?;
+    let reader = std::io::BufReader::with_capacity(64 * 1024, file);
+    let media_path = media_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(std::path::Path::new);
+    parser::probe_delta_reader(reader, media_path, &zone_id, &config)
+}
+
+#[uniffi::export]
 pub fn parse_whatsapp_transcript(
     transcript_path: String,
     media_dir: Option<String>,
     zone_id: String,
+    batch_size: u32,
+    callback: Box<dyn NativeMessageBatchCallback>,
+) -> Result<NativeParseSummary, NativeArchiveError> {
+    parse_whatsapp_transcript_from(transcript_path, media_dir, zone_id, 0, batch_size, callback)
+}
+
+#[uniffi::export]
+pub fn parse_whatsapp_transcript_from(
+    transcript_path: String,
+    media_dir: Option<String>,
+    zone_id: String,
+    skip_messages: u32,
     batch_size: u32,
     callback: Box<dyn NativeMessageBatchCallback>,
 ) -> Result<NativeParseSummary, NativeArchiveError> {
@@ -126,10 +230,11 @@ pub fn parse_whatsapp_transcript(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(std::path::Path::new);
-    parser::parse_transcript_reader(
+    parser::parse_transcript_reader_from(
         reader,
         media_path,
         &zone_id,
+        skip_messages as i32,
         batch_size as usize,
         |batch| callback.on_batch(batch),
     )

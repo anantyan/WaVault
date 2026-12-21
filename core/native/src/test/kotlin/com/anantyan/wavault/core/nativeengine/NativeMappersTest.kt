@@ -2,6 +2,8 @@ package com.anantyan.wavault.core.nativeengine
 
 import com.anantyan.wavault.core.model.MediaType
 import com.anantyan.wavault.core.nativeengine.ffi.NativeArchiveException
+import com.anantyan.wavault.core.nativeengine.ffi.NativeDeltaProbeResult
+import com.anantyan.wavault.core.nativeengine.ffi.NativeDeltaStatus
 import com.anantyan.wavault.core.nativeengine.ffi.NativeExtractedArchive
 import com.anantyan.wavault.core.nativeengine.ffi.NativeMediaType
 import com.anantyan.wavault.core.nativeengine.ffi.NativeParseSummary
@@ -93,5 +95,46 @@ class NativeMappersTest {
         assertTrue(
             mapNativeArchiveException(NativeArchiveException.CallbackCancelled("stop")) is CancellationException,
         )
+    }
+
+    @Test
+    fun mapDeltaTypes_roundTripMediaAndMapProbeResults() {
+        for (mediaType in MediaType.entries) {
+            assertEquals(mediaType, mapMediaType(mapMediaTypeToNative(mediaType)))
+        }
+
+        assertEquals(DeltaStatus.UP_TO_DATE, mapDeltaStatus(NativeDeltaStatus.UP_TO_DATE))
+        assertEquals(DeltaStatus.COMPATIBLE, mapDeltaStatus(NativeDeltaStatus.COMPATIBLE))
+        assertEquals(DeltaStatus.INCOMPATIBLE, mapDeltaStatus(NativeDeltaStatus.INCOMPATIBLE))
+
+        val anchor = MessageAnchor(
+            sequenceIndex = 12,
+            timestampEpoch = 1735117320000L,
+            sender = "Alice",
+            content = "Halo",
+            mediaRelativePath = null,
+            mediaType = MediaType.NONE,
+        )
+        val nativeAnchor = mapMessageAnchorToNative(anchor)
+        assertEquals(12, nativeAnchor.sequenceIndex)
+        assertEquals("Alice", nativeAnchor.sender)
+        assertEquals(NativeMediaType.NONE, nativeAnchor.mediaType)
+
+        val probe = mapDeltaProbeResult(
+            NativeDeltaProbeResult(
+                status = NativeDeltaStatus.COMPATIBLE,
+                totalMessages = 25010,
+                newMessages = 10,
+                processedLines = 25100,
+                lastMessagePreview = "Pesan terbaru",
+                lastMessageEpoch = 1735118000000L,
+                skippedDuplicates = 4,
+            ),
+        )
+        assertEquals(DeltaStatus.COMPATIBLE, probe.status)
+        assertEquals(25010, probe.totalMessages)
+        assertEquals(10, probe.newMessages)
+        assertEquals(4, probe.skippedDuplicates)
+        assertEquals("Pesan terbaru", probe.lastMessagePreview)
     }
 }

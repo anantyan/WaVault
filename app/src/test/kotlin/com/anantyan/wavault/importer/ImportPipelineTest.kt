@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.work.Operation
 import androidx.work.WorkManager
 import androidx.work.WorkRequest
+import com.anantyan.wavault.core.database.entity.ChatRoomEntity
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -139,5 +140,47 @@ class ImportPipelineTest {
         verify(exactly = 0) { workManager.enqueue(any<WorkRequest>()) }
         val importsDir = File(filesDir, "imports")
         assertTrue(importsDir.listFiles()?.isEmpty() ?: true)
+    }
+
+    @Test
+    fun deriveRoomTitle_stripsPrefixesAndCopySuffixesButPreservesYearsAndFallbacks() {
+        assertEquals("Budi", ChatImportEnqueuer.deriveRoomTitle("Chat WhatsApp dengan Budi"))
+        assertEquals("Budi", ChatImportEnqueuer.deriveRoomTitle("chat whatsapp dengan Budi (1)"))
+        assertEquals("Budi", ChatImportEnqueuer.deriveRoomTitle("WhatsApp Chat with Budi (2)"))
+        assertEquals("Tim Proyek", ChatImportEnqueuer.deriveRoomTitle("WhatsApp Chat - Tim Proyek - copy (1)"))
+        assertEquals("Reuni (2025)", ChatImportEnqueuer.deriveRoomTitle("WhatsApp Chat with Reuni (2025)"))
+        assertEquals(ChatImportEnqueuer.FALLBACK_TITLE, ChatImportEnqueuer.deriveRoomTitle("_chat"))
+        assertEquals(ChatImportEnqueuer.FALLBACK_TITLE, ChatImportEnqueuer.deriveRoomTitle("import_0"))
+        assertEquals(ChatImportEnqueuer.FALLBACK_TITLE, ChatImportEnqueuer.deriveRoomTitle("   "))
+    }
+
+    @Test
+    fun canonicalTitleKey_normalizesCaseAndWhitespaceAndIgnoresFallback() {
+        assertEquals("tim proyek", ChatImportEnqueuer.canonicalTitleKey("  Tim   Proyek "))
+        assertEquals("tim proyek", ChatImportEnqueuer.canonicalTitleKey("TIM PROYEK"))
+        assertEquals(null, ChatImportEnqueuer.canonicalTitleKey("Imported Chat"))
+        assertEquals(null, ChatImportEnqueuer.canonicalTitleKey("   "))
+    }
+
+    @Test
+    fun selectRoomsToReplace_matchesTitleOrdersNewestFirstAndSkipsFallback() {
+        val rooms = listOf(
+            ChatRoomEntity(id = 1L, title = "Budi", mySenderName = "Lama", lastMessageEpoch = 100L, createdAtEpoch = 10L),
+            ChatRoomEntity(id = 2L, title = "  budi ", mySenderName = "Arya", lastMessageEpoch = 500L, createdAtEpoch = 20L),
+            ChatRoomEntity(id = 3L, title = "Budi", mySenderName = null, lastMessageEpoch = 900L, createdAtEpoch = 30L),
+            ChatRoomEntity(id = 4L, title = "Dilla", mySenderName = "Arya", lastMessageEpoch = 950L, createdAtEpoch = 40L),
+            ChatRoomEntity(id = 5L, title = "Imported Chat", mySenderName = "X", lastMessageEpoch = 999L, createdAtEpoch = 50L),
+        )
+
+        val matched = ChatImportWorker.selectRoomsToReplace(rooms, newRoomId = 3L, effectiveTitle = "Budi")
+        assertEquals(listOf(2L, 1L), matched.map { it.id })
+        assertEquals("Arya", matched.firstNotNullOfOrNull { it.mySenderName })
+
+        val skippedFallback = ChatImportWorker.selectRoomsToReplace(
+            rooms,
+            newRoomId = 9L,
+            effectiveTitle = ChatImportEnqueuer.FALLBACK_TITLE,
+        )
+        assertTrue(skippedFallback.isEmpty())
     }
 }

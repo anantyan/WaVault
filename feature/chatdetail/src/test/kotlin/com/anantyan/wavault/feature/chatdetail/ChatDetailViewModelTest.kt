@@ -5,6 +5,7 @@ import app.cash.turbine.test
 import com.anantyan.wavault.core.database.dao.ChatMessageDao
 import com.anantyan.wavault.core.database.dao.ChatRoomDao
 import com.anantyan.wavault.core.database.entity.ChatRoomEntity
+import com.anantyan.wavault.core.database.entity.ChatScrollPositionEntity
 import com.anantyan.wavault.core.datastore.UserPreferencesDataSource
 import com.anantyan.wavault.core.media.AudioPlaybackState
 import com.anantyan.wavault.core.media.AudioPlayerController
@@ -61,6 +62,7 @@ class ChatDetailViewModelTest {
         chatRoomDao = mockk(relaxed = true) {
             every { observeById(5L) } returns roomFlow
             coEvery { getById(5L) } returns roomFlow.value
+            coEvery { getScrollPosition(any()) } returns null
         }
         chatMessageDao = mockk(relaxed = true) {
             coEvery { getDistinctSenders(5L) } returns listOf("Alice", "Bob")
@@ -150,6 +152,85 @@ class ChatDetailViewModelTest {
         coEvery { chatMessageDao.countMessagesNewerThan(5L, 40) } returns 5
         assertEquals(0, viewModel.computeInitialOffset(5L, 99L))
         assertEquals(0, viewModel.computeInitialOffset(5L, null))
+    }
+
+    @Test
+    fun resolveInitialAnchorAndOffset_restoresSavedPositionAndPrioritizesSearchTarget() = runTest {
+        coEvery { chatRoomDao.getScrollPosition(5L) } returns ChatScrollPositionEntity(
+            roomId = 5L,
+            anchorMessageId = 77L,
+            scrollOffsetPx = 148,
+        )
+        coEvery { chatMessageDao.getSequenceIndexById(77L) } returns 80
+        coEvery { chatMessageDao.countMessagesNewerThan(5L, 80) } returns 120
+
+        val viewModel = createViewModel()
+        val (savedAnchor, savedOffset) = viewModel.resolveInitialAnchorAndOffset(5L, null)
+        assertEquals(ChatScrollAnchor(5L, 77L, 148, isSearchTarget = false), savedAnchor)
+        assertEquals(105, savedOffset)
+
+        // Search target overrides saved room scroll position.
+        coEvery { chatMessageDao.getSequenceIndexById(99L) } returns 40
+        coEvery { chatMessageDao.countMessagesNewerThan(5L, 40) } returns 60
+        val (targetAnchor, targetOffset) = viewModel.resolveInitialAnchorAndOffset(5L, 99L)
+        assertEquals(ChatScrollAnchor(5L, 99L, 0, isSearchTarget = true), targetAnchor)
+        assertEquals(45, targetOffset)
+
+        // Deleted/stale saved anchor clears DB row and resets to offset 0.
+        coEvery { chatMessageDao.getSequenceIndexById(77L) } returns null
+        val (clearedAnchor, clearedOffset) = viewModel.resolveInitialAnchorAndOffset(5L, null)
+        assertNull(clearedAnchor)
+        assertEquals(0, clearedOffset)
+        coVerify(exactly = 1) { chatRoomDao.clearScrollPosition(5L) }
+    }
+
+    @Test
+    fun persistScrollPosition_upsertsMessageDeduplicatesAndClearsAtLatest() = runTest {
+        val viewModel = createViewModel()
+        val snapshot = ScrollPositionSnapshot.AtMessage(messageId = 42L, scrollOffsetPx = 96)
+
+        viewModel.persistScrollPosition(5L, snapshot)
+        viewModel.persistScrollPosition(5L, snapshot)
+        coVerify(timeout = 2_000L, exactly = 1) {
+            chatRoomDao.upsertScrollPosition(
+                ChatScrollPositionEntity(roomId = 5L, anchorMessageId = 42L, scrollOffsetPx = 96),
+            )
+        }
+
+        viewModel.persistScrollPosition(5L, ScrollPositionSnapshot.AtLatest)
+        coVerify(timeout = 2_000L, exactly = 1) {
+            chatRoomDao.clearScrollPosition(5L)
+        }
+    }
+
+    @Test
+    fun pagingConfigConstants_areBoundedAndValidForLargeChats() {
+        assertTrue(
+            ChatDetailViewModel.MAX_CACHED_ITEMS >=
+                ChatDetailViewModel.PAGE_SIZE + 2 * ChatDetailViewModel.PREFETCH_DISTANCE,
+        )
+        assertTrue(ChatDetailViewModel.INITIAL_LOAD_SIZE <= ChatDetailViewModel.MAX_CACHED_ITEMS)
+    }
+
+    @Test
+    fun jumpToLatest_clearsSavedPositionAndHighlightAndForcesOffsetZero() = runTest {
+        coEvery { chatRoomDao.getScrollPosition(5L) } returns ChatScrollPositionEntity(
+            roomId = 5L,
+            anchorMessageId = 77L,
+            scrollOffsetPx = 120,
+        )
+        val viewModel = createViewModel(SavedStateHandle(mapOf("roomId" to 5L, "targetMessageId" to 99L)))
+        assertEquals(99L, viewModel.highlightedMessageId.value)
+
+        viewModel.jumpToLatest()
+
+        assertNull(viewModel.highlightedMessageId.value)
+        assertEquals(ScrollRestoreState.Pending, viewModel.scrollRestoreState.value)
+        coVerify(timeout = 2_000L, exactly = 1) { chatRoomDao.clearScrollPosition(5L) }
+
+        val (anchor, offset) = viewModel.resolveInitialAnchorAndOffset(5L, 99L, forceLatest = true)
+        assertNull(anchor)
+        assertEquals(0, offset)
     }
 
     @Test

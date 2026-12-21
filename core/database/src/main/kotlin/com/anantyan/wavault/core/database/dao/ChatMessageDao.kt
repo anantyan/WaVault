@@ -145,6 +145,15 @@ interface ChatMessageDao {
     @Query("SELECT COUNT(*) FROM chat_messages WHERE room_id = :roomId AND sequence_index > :sequenceIndex")
     suspend fun countMessagesNewerThan(roomId: Long, sequenceIndex: Int): Int
 
+    @Query("SELECT * FROM chat_messages WHERE room_id = :roomId ORDER BY sequence_index ASC LIMIT 1")
+    suspend fun getFirstMessage(roomId: Long): ChatMessageEntity?
+
+    @Query("SELECT * FROM chat_messages WHERE room_id = :roomId ORDER BY sequence_index DESC LIMIT :limit")
+    suspend fun getLastMessages(roomId: Long, limit: Int = 5): List<ChatMessageEntity>
+
+    @Query("SELECT COUNT(*) FROM chat_messages WHERE room_id = :roomId AND media_type != 'NONE'")
+    suspend fun countMediaMessages(roomId: Long): Int
+
     @Query(
         """
         SELECT sender AS sender, COUNT(*) AS messageCount

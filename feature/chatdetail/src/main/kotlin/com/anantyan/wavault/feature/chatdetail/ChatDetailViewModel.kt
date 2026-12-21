@@ -13,6 +13,7 @@ import androidx.paging.insertSeparators
 import androidx.paging.map
 import com.anantyan.wavault.core.database.dao.ChatMessageDao
 import com.anantyan.wavault.core.database.dao.ChatRoomDao
+import com.anantyan.wavault.core.database.entity.ChatScrollPositionEntity
 import com.anantyan.wavault.core.database.mapper.toDomain
 import com.anantyan.wavault.core.datastore.UserPreferencesDataSource
 import com.anantyan.wavault.core.media.AudioPlaybackState
@@ -20,9 +21,11 @@ import com.anantyan.wavault.core.media.AudioPlayerController
 import com.anantyan.wavault.core.model.ChatMessage
 import com.anantyan.wavault.core.model.ChatRoom
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,9 +58,36 @@ sealed interface ChatTimelineItem {
 
     @Immutable
     data class DateHeader(
+        val anchorMessageId: Long,
         val dayKey: Long,
         val label: String,
     ) : ChatTimelineItem
+}
+
+@Immutable
+data class ChatScrollAnchor(
+    val roomId: Long,
+    val messageId: Long,
+    val scrollOffsetPx: Int,
+    val isSearchTarget: Boolean,
+)
+
+sealed interface ScrollRestoreState {
+    data object Pending : ScrollRestoreState
+    data class Ready(
+        val roomId: Long,
+        val targetMessageId: Long?,
+        val anchor: ChatScrollAnchor?,
+        val forceLatestNonce: Int = 0,
+    ) : ScrollRestoreState
+}
+
+sealed interface ScrollPositionSnapshot {
+    data object AtLatest : ScrollPositionSnapshot
+    data class AtMessage(
+        val messageId: Long,
+        val scrollOffsetPx: Int,
+    ) : ScrollPositionSnapshot
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -73,6 +103,7 @@ class ChatDetailViewModel @Inject constructor(
     private data class RoomTarget(
         val roomId: Long,
         val targetMessageId: Long?,
+        val forceLatestNonce: Int = 0,
     )
 
     private val initialRoomId = savedStateHandle.get<Long>("roomId")
@@ -85,7 +116,18 @@ class ChatDetailViewModel @Inject constructor(
     private val _highlightedMessageId = MutableStateFlow(initialTargetMessageId)
     val highlightedMessageId: StateFlow<Long?> = _highlightedMessageId.asStateFlow()
 
+    private val _scrollRestoreState = MutableStateFlow<ScrollRestoreState>(ScrollRestoreState.Pending)
+    val scrollRestoreState: StateFlow<ScrollRestoreState> = _scrollRestoreState.asStateFlow()
+
     private var highlightClearJob: Job? = null
+    // Outlives viewModelScope so a final scroll write launched on back navigation completes cleanly.
+    private val persistenceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile
+    private var latestObservedScroll: Pair<Long, ScrollPositionSnapshot>? = null
+
+    @Volatile
+    private var lastPersistedScroll: Pair<Long, ScrollPositionSnapshot>? = null
 
     val audioState: StateFlow<AudioPlaybackState> = audioPlayerController.state
 
@@ -103,7 +145,9 @@ class ChatDetailViewModel @Inject constructor(
         .map { it.roomId }
         .distinctUntilChanged()
         .flatMapLatest { id ->
-            chatRoomDao.observeById(id).map { it?.toDomain() }
+            chatRoomDao.observeById(id)
+                .map { it?.toDomain() }
+                .distinctUntilChanged()
         }
         .stateIn(
             scope = viewModelScope,
@@ -132,12 +176,25 @@ class ChatDetailViewModel @Inject constructor(
         .flatMapLatest { target ->
             val zoneId = ZoneId.systemDefault()
             flow {
-                emit(computeInitialOffset(target.roomId, target.targetMessageId))
+                val (anchor, initialOffset) = resolveInitialAnchorAndOffset(
+                    roomId = target.roomId,
+                    targetMessageId = target.targetMessageId,
+                    forceLatest = target.forceLatestNonce > 0,
+                )
+                _scrollRestoreState.value = ScrollRestoreState.Ready(
+                    roomId = target.roomId,
+                    targetMessageId = target.targetMessageId,
+                    anchor = anchor,
+                    forceLatestNonce = target.forceLatestNonce,
+                )
+                emit(initialOffset)
             }.flatMapLatest { initialOffset ->
                 Pager(
                     config = PagingConfig(
                         pageSize = PAGE_SIZE,
                         prefetchDistance = PREFETCH_DISTANCE,
+                        initialLoadSize = INITIAL_LOAD_SIZE,
+                        maxSize = MAX_CACHED_ITEMS,
                         enablePlaceholders = false,
                     ),
                     initialKey = initialOffset,
@@ -167,12 +224,70 @@ class ChatDetailViewModel @Inject constructor(
     }
 
     fun setRoomAndTarget(roomId: Long, targetMessageId: Long? = null) {
-        val next = RoomTarget(roomId = roomId, targetMessageId = targetMessageId)
-        if (roomTargetFlow.value != next) {
-            roomTargetFlow.value = next
+        val previous = roomTargetFlow.value
+        if (previous == null || previous.roomId != roomId || previous.targetMessageId != targetMessageId) {
+            if (previous != null) {
+                flushPendingScrollPosition(previous.roomId)
+            }
+            roomTargetFlow.value = RoomTarget(
+                roomId = roomId,
+                targetMessageId = targetMessageId,
+                forceLatestNonce = 0,
+            )
+            _scrollRestoreState.value = ScrollRestoreState.Pending
             highlightClearJob?.cancel()
             _highlightedMessageId.value = targetMessageId
         }
+    }
+
+    fun jumpToLatest() {
+        val current = roomTargetFlow.value ?: return
+        clearHighlight()
+        persistScrollPosition(current.roomId, ScrollPositionSnapshot.AtLatest)
+        _scrollRestoreState.value = ScrollRestoreState.Pending
+        roomTargetFlow.value = current.copy(forceLatestNonce = current.forceLatestNonce + 1)
+    }
+
+    fun recordObservedScrollPosition(roomId: Long, snapshot: ScrollPositionSnapshot) {
+        latestObservedScroll = roomId to snapshot
+    }
+
+    fun persistScrollPosition(roomId: Long, snapshot: ScrollPositionSnapshot) {
+        val entry = roomId to snapshot
+        latestObservedScroll = entry
+        if (lastPersistedScroll == entry) return
+        lastPersistedScroll = entry
+        persistenceScope.launch {
+            runCatching {
+                when (snapshot) {
+                    ScrollPositionSnapshot.AtLatest -> chatRoomDao.clearScrollPosition(roomId)
+                    is ScrollPositionSnapshot.AtMessage -> chatRoomDao.upsertScrollPosition(
+                        ChatScrollPositionEntity(
+                            roomId = roomId,
+                            anchorMessageId = snapshot.messageId,
+                            scrollOffsetPx = snapshot.scrollOffsetPx.coerceAtLeast(0),
+                        ),
+                    )
+                }
+            }.onFailure {
+                if (lastPersistedScroll == entry) {
+                    lastPersistedScroll = null
+                }
+            }
+        }
+    }
+
+    fun flushPendingScrollPosition(roomId: Long? = null) {
+        val observed = latestObservedScroll ?: return
+        if (roomId != null && observed.first != roomId) return
+        if (observed != lastPersistedScroll) {
+            persistScrollPosition(observed.first, observed.second)
+        }
+    }
+
+    override fun onCleared() {
+        flushPendingScrollPosition()
+        super.onCleared()
     }
 
     fun scheduleHighlightClear() {
@@ -214,6 +329,44 @@ class ChatDetailViewModel @Inject constructor(
         audioPlayerController.stop()
     }
 
+    internal suspend fun resolveInitialAnchorAndOffset(
+        roomId: Long,
+        targetMessageId: Long?,
+        forceLatest: Boolean = false,
+    ): Pair<ChatScrollAnchor?, Int> = withContext(Dispatchers.IO) {
+        if (forceLatest) {
+            return@withContext null to 0
+        }
+        val candidate = if (targetMessageId != null) {
+            ChatScrollAnchor(
+                roomId = roomId,
+                messageId = targetMessageId,
+                scrollOffsetPx = 0,
+                isSearchTarget = true,
+            )
+        } else {
+            chatRoomDao.getScrollPosition(roomId)?.let { saved ->
+                ChatScrollAnchor(
+                    roomId = roomId,
+                    messageId = saved.anchorMessageId,
+                    scrollOffsetPx = saved.scrollOffsetPx.coerceAtLeast(0),
+                    isSearchTarget = false,
+                )
+            }
+        } ?: return@withContext null to 0
+
+        val sequenceIndex = chatMessageDao.getSequenceIndexById(candidate.messageId)
+        if (sequenceIndex == null) {
+            if (!candidate.isSearchTarget) {
+                chatRoomDao.clearScrollPosition(roomId)
+            }
+            return@withContext null to 0
+        }
+
+        val newerCount = chatMessageDao.countMessagesNewerThan(roomId, sequenceIndex)
+        candidate to maxOf(0, newerCount - JUMP_CONTEXT_PADDING)
+    }
+
     internal suspend fun computeInitialOffset(roomId: Long, targetMessageId: Long?): Int {
         if (targetMessageId == null) return 0
         return withContext(Dispatchers.IO) {
@@ -224,8 +377,10 @@ class ChatDetailViewModel @Inject constructor(
     }
 
     companion object {
-        const val PAGE_SIZE = 60
+        const val PAGE_SIZE = 50
         const val PREFETCH_DISTANCE = 20
+        const val INITIAL_LOAD_SIZE = 100
+        const val MAX_CACHED_ITEMS = 300
         const val JUMP_CONTEXT_PADDING = 15
         const val HIGHLIGHT_DURATION_MS = 1_800L
 
@@ -277,6 +432,7 @@ class ChatDetailViewModel @Inject constructor(
             if (before == null) return null
             if (after == null || before.dayKey != after.dayKey) {
                 return ChatTimelineItem.DateHeader(
+                    anchorMessageId = before.message.id,
                     dayKey = before.dayKey,
                     label = formatDateHeader(LocalDate.ofEpochDay(before.dayKey), today),
                 )

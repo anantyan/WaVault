@@ -8,7 +8,9 @@ import android.content.Intent
 import android.graphics.BitmapFactory
 import android.media.ExifInterface
 import androidx.core.net.toUri
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -33,7 +35,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,6 +53,7 @@ import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.GppBad
 import androidx.compose.material.icons.rounded.HideImage
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -83,14 +86,17 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -98,6 +104,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -119,6 +126,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
+import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemContentType
 import androidx.paging.compose.itemKey
@@ -145,6 +153,9 @@ import com.anantyan.wavault.core.ui.motion.WaVaultMotion
 import com.anantyan.wavault.core.ui.theme.LocalWaVaultDarkTheme
 import com.anantyan.wavault.core.ui.theme.tabular
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -184,23 +195,16 @@ fun ChatDetailScreen(
         viewModel.setRoomAndTarget(roomId = roomId, targetMessageId = targetMessageId)
     }
 
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-        viewModel.stopAudio()
-    }
-
-    DisposableEffect(roomId) {
-        onDispose {
-            viewModel.stopAudio()
-        }
-    }
-
     val room by viewModel.room.collectAsStateWithLifecycle()
     val participants by viewModel.participants.collectAsStateWithLifecycle()
     val ownerIdentity by viewModel.ownerIdentity.collectAsStateWithLifecycle()
     val audioStateHolder = viewModel.audioState.collectAsStateWithLifecycle()
     val highlightedIdState = viewModel.highlightedMessageId.collectAsStateWithLifecycle()
+    val scrollRestoreState by viewModel.scrollRestoreState.collectAsStateWithLifecycle()
     val lazyPagingItems = viewModel.messages.collectAsLazyPagingItems()
-    val listState = rememberLazyListState()
+    val listState = rememberSaveable(roomId, targetMessageId, saver = LazyListState.Saver) {
+        LazyListState()
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     val layoutDirection = LocalLayoutDirection.current
@@ -211,24 +215,121 @@ fun ChatDetailScreen(
     var showIdentitySheet by remember { mutableStateOf(false) }
     var pendingApkFile by remember { mutableStateOf<File?>(null) }
     var pendingLinkAssessment by remember { mutableStateOf<LinkSafetyAssessment?>(null) }
-    var scrolledToTarget by rememberSaveable(roomId, targetMessageId) { mutableStateOf(false) }
+    var positionRestored by rememberSaveable(roomId, targetMessageId) { mutableStateOf(false) }
+    var hasUserScrolled by rememberSaveable(roomId, targetMessageId) { mutableStateOf(false) }
+    var handledJumpNonce by rememberSaveable(roomId, targetMessageId) { mutableIntStateOf(0) }
 
-    LaunchedEffect(roomId, targetMessageId, lazyPagingItems.itemCount) {
-        if (targetMessageId != null && !scrolledToTarget && lazyPagingItems.itemCount > 0) {
+    val readyState = (scrollRestoreState as? ScrollRestoreState.Ready)
+        ?.takeIf { it.roomId == roomId && it.targetMessageId == targetMessageId }
+    val isWaitingForLatestJump = readyState != null && readyState.forceLatestNonce > handledJumpNonce
+    val isPositionReady = readyState != null && !isWaitingForLatestJump && (positionRestored || readyState.anchor == null)
+
+    val showScrollToBottom by remember(listState, lazyPagingItems) {
+        derivedStateOf {
+            if (lazyPagingItems.itemCount == 0) {
+                false
+            } else {
+                !lazyPagingItems.loadState.prepend.endOfPaginationReached ||
+                    listState.firstVisibleItemIndex >= 2
+            }
+        }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        viewModel.stopAudio()
+        if (isPositionReady && (targetMessageId == null || hasUserScrolled)) {
+            captureScrollPosition(listState, lazyPagingItems)?.let { snapshot ->
+                viewModel.persistScrollPosition(roomId, snapshot)
+            }
+        }
+    }
+
+    DisposableEffect(roomId, targetMessageId) {
+        onDispose {
+            viewModel.flushPendingScrollPosition(roomId)
+            viewModel.stopAudio()
+        }
+    }
+
+    LaunchedEffect(
+        roomId,
+        targetMessageId,
+        readyState,
+        lazyPagingItems.itemCount,
+        lazyPagingItems.loadState.refresh,
+    ) {
+        val state = readyState ?: return@LaunchedEffect
+        if (positionRestored) return@LaunchedEffect
+        val anchor = state.anchor
+        if (anchor == null) {
+            positionRestored = true
+            return@LaunchedEffect
+        }
+        if (lazyPagingItems.itemCount > 0) {
             var matchIndex = -1
             for (i in 0 until lazyPagingItems.itemCount) {
                 val item = lazyPagingItems.peek(i)
-                if (item is ChatTimelineItem.MessageItem && item.message.id == targetMessageId) {
+                if (item is ChatTimelineItem.MessageItem && item.message.id == anchor.messageId) {
                     matchIndex = i
                     break
                 }
             }
             if (matchIndex >= 0) {
-                scrolledToTarget = true
-                listState.scrollToItem(matchIndex)
-                viewModel.scheduleHighlightClear()
+                listState.scrollToItem(matchIndex, anchor.scrollOffsetPx.coerceAtLeast(0))
+                positionRestored = true
+                if (anchor.isSearchTarget) {
+                    viewModel.scheduleHighlightClear()
+                }
+            } else if (lazyPagingItems.loadState.refresh is LoadState.NotLoading) {
+                positionRestored = true
             }
         }
+    }
+
+    LaunchedEffect(
+        roomId,
+        targetMessageId,
+        readyState,
+        lazyPagingItems.itemCount,
+        lazyPagingItems.loadState.prepend.endOfPaginationReached,
+        lazyPagingItems.loadState.refresh,
+    ) {
+        val state = readyState ?: return@LaunchedEffect
+        if (state.forceLatestNonce <= handledJumpNonce) return@LaunchedEffect
+        if (lazyPagingItems.itemCount > 0 && lazyPagingItems.loadState.prepend.endOfPaginationReached) {
+            listState.scrollToItem(0)
+            handledJumpNonce = state.forceLatestNonce
+            positionRestored = true
+        } else if (lazyPagingItems.loadState.refresh is LoadState.NotLoading && lazyPagingItems.itemCount == 0) {
+            handledJumpNonce = state.forceLatestNonce
+            positionRestored = true
+        }
+    }
+
+    LaunchedEffect(roomId, targetMessageId, isPositionReady) {
+        if (!isPositionReady) return@LaunchedEffect
+        snapshotFlow {
+            Triple(
+                listState.isScrollInProgress,
+                listState.firstVisibleItemIndex,
+                listState.firstVisibleItemScrollOffset,
+            )
+        }
+            .distinctUntilChanged()
+            .collectLatest { (isScrolling, _, _) ->
+                if (isScrolling) {
+                    hasUserScrolled = true
+                    captureScrollPosition(listState, lazyPagingItems)?.let { snapshot ->
+                        viewModel.recordObservedScrollPosition(roomId, snapshot)
+                    }
+                } else if (targetMessageId == null || hasUserScrolled) {
+                    captureScrollPosition(listState, lazyPagingItems)?.let { snapshot ->
+                        viewModel.recordObservedScrollPosition(roomId, snapshot)
+                        delay(250L)
+                        viewModel.persistScrollPosition(roomId, snapshot)
+                    }
+                }
+            }
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -329,7 +430,8 @@ fun ChatDetailScreen(
                         state = listState,
                         modifier = Modifier
                             .fillMaxSize()
-                            .consumeWindowInsets(innerPadding),
+                            .consumeWindowInsets(innerPadding)
+                            .graphicsLayer { alpha = if (isPositionReady) 1f else 0f },
                         reverseLayout = true,
                         contentPadding = PaddingValues(
                             start = innerPadding.calculateStartPadding(layoutDirection) + 12.dp,
@@ -344,7 +446,7 @@ fun ChatDetailScreen(
                         key = lazyPagingItems.itemKey { item ->
                             when (item) {
                                 is ChatTimelineItem.MessageItem -> "msg_${item.message.id}"
-                                is ChatTimelineItem.DateHeader -> "date_${item.dayKey}"
+                                is ChatTimelineItem.DateHeader -> "date_${item.dayKey}_${item.anchorMessageId}"
                             }
                         },
                         contentType = lazyPagingItems.itemContentType { item ->
@@ -468,6 +570,52 @@ fun ChatDetailScreen(
                                 ),
                             ),
                     )
+                    AnimatedVisibility(
+                        visible = isPositionReady && showScrollToBottom,
+                        enter = WaVaultMotion.overlayEnterTransition(),
+                        exit = WaVaultMotion.overlayExitTransition(),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(
+                                end = 16.dp,
+                                bottom = innerPadding.calculateBottomPadding() + 16.dp,
+                            ),
+                    ) {
+                        Surface(
+                            onClick = {
+                                hasUserScrolled = true
+                                if (lazyPagingItems.loadState.prepend.endOfPaginationReached) {
+                                    coroutineScope.launch {
+                                        if (listState.firstVisibleItemIndex <= 30) {
+                                            listState.animateScrollToItem(0)
+                                        } else {
+                                            listState.scrollToItem(0)
+                                        }
+                                        viewModel.persistScrollPosition(roomId, ScrollPositionSnapshot.AtLatest)
+                                    }
+                                } else {
+                                    viewModel.jumpToLatest()
+                                }
+                            },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f),
+                            ),
+                            shadowElevation = 2.dp,
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = "Ke pesan terbaru",
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -590,6 +738,40 @@ fun ChatDetailScreen(
             )
         }
     }
+}
+
+private fun captureScrollPosition(
+    listState: LazyListState,
+    lazyPagingItems: LazyPagingItems<ChatTimelineItem>,
+): ScrollPositionSnapshot? {
+    val itemCount = lazyPagingItems.itemCount
+    if (itemCount == 0) return null
+    val firstIndex = listState.firstVisibleItemIndex.coerceIn(0, itemCount - 1)
+    val firstOffset = listState.firstVisibleItemScrollOffset.coerceAtLeast(0)
+    if (firstIndex == 0 && firstOffset == 0 && lazyPagingItems.loadState.prepend.endOfPaginationReached) {
+        return ScrollPositionSnapshot.AtLatest
+    }
+    val firstItem = lazyPagingItems.peek(firstIndex)
+    if (firstItem is ChatTimelineItem.MessageItem) {
+        return ScrollPositionSnapshot.AtMessage(firstItem.message.id, firstOffset)
+    }
+    for (info in listState.layoutInfo.visibleItemsInfo) {
+        if (info.index in 0 until itemCount) {
+            val candidate = lazyPagingItems.peek(info.index)
+            if (candidate is ChatTimelineItem.MessageItem) {
+                return ScrollPositionSnapshot.AtMessage(candidate.message.id, 0)
+            }
+        }
+    }
+    for (adjacent in intArrayOf(firstIndex + 1, firstIndex - 1)) {
+        if (adjacent in 0 until itemCount) {
+            val candidate = lazyPagingItems.peek(adjacent)
+            if (candidate is ChatTimelineItem.MessageItem) {
+                return ScrollPositionSnapshot.AtMessage(candidate.message.id, 0)
+            }
+        }
+    }
+    return null
 }
 
 @Composable

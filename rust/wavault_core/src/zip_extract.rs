@@ -17,12 +17,41 @@ pub fn extract_zip_file(
     let file = File::open(zip_path).map_err(|e| NativeArchiveError::IoError {
         reason: format!("Failed to open ZIP '{}': {e}", zip_path.display()),
     })?;
-    extract_zip_reader(io::BufReader::new(file), dest_dir)
+    extract_zip_reader_with_mode(io::BufReader::new(file), dest_dir, false)
 }
 
+pub fn extract_zip_file_incremental(
+    zip_path: &Path,
+    dest_dir: &Path,
+) -> Result<NativeExtractedArchive, NativeArchiveError> {
+    let file = File::open(zip_path).map_err(|e| NativeArchiveError::IoError {
+        reason: format!("Failed to open ZIP '{}': {e}", zip_path.display()),
+    })?;
+    extract_zip_reader_with_mode(io::BufReader::new(file), dest_dir, true)
+}
+
+pub fn extract_transcript_only_file(
+    zip_path: &Path,
+    dest_dir: &Path,
+) -> Result<String, NativeArchiveError> {
+    let file = File::open(zip_path).map_err(|e| NativeArchiveError::IoError {
+        reason: format!("Failed to open ZIP '{}': {e}", zip_path.display()),
+    })?;
+    extract_transcript_only_reader(io::BufReader::new(file), dest_dir)
+}
+
+#[cfg(test)]
 pub fn extract_zip_reader<R: Read + io::Seek>(
     reader: R,
     dest_dir: &Path,
+) -> Result<NativeExtractedArchive, NativeArchiveError> {
+    extract_zip_reader_with_mode(reader, dest_dir, false)
+}
+
+pub fn extract_zip_reader_with_mode<R: Read + io::Seek>(
+    reader: R,
+    dest_dir: &Path,
+    skip_unchanged_media: bool,
 ) -> Result<NativeExtractedArchive, NativeArchiveError> {
     fs::create_dir_all(dest_dir).map_err(|e| NativeArchiveError::IoError {
         reason: format!("Failed to create destination directory '{}': {e}", dest_dir.display()),
@@ -112,6 +141,30 @@ pub fn extract_zip_reader<R: Read + io::Seek>(
             }
         }
 
+        let is_txt_entry = relative_path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("txt"));
+
+        // Incremental replace skips decompressing existing media files whose byte size is unchanged.
+        if skip_unchanged_media && !is_txt_entry && out_path.is_file() {
+            let expected_size = entry.size();
+            if fs::metadata(&out_path).ok().map(|m| m.len()) == Some(expected_size) {
+                let canonical_out = fs::canonicalize(&out_path).map_err(|e| NativeArchiveError::IoError {
+                    reason: format!("Failed to canonicalize '{}': {e}", out_path.display()),
+                })?;
+                if !canonical_out.starts_with(&canonical_dest_dir)
+                    || canonical_out == canonical_dest_dir
+                {
+                    return Err(NativeArchiveError::ZipSlip {
+                        entry_name: raw_name,
+                    });
+                }
+                media_files.push(canonical_out);
+                continue;
+            }
+        }
+
         let mut out_file = File::create(&out_path).map_err(|e| NativeArchiveError::IoError {
             reason: format!("Failed to create file '{}': {e}", out_path.display()),
         })?;
@@ -167,6 +220,148 @@ pub fn extract_zip_reader<R: Read + io::Seek>(
         chat_txt_path: chat_txt_file.to_string_lossy().into_owned(),
         media_paths,
     })
+}
+
+pub fn extract_transcript_only_reader<R: Read + io::Seek>(
+    reader: R,
+    dest_dir: &Path,
+) -> Result<String, NativeArchiveError> {
+    fs::create_dir_all(dest_dir).map_err(|e| NativeArchiveError::IoError {
+        reason: format!("Failed to create destination directory '{}': {e}", dest_dir.display()),
+    })?;
+    let canonical_dest_dir = fs::canonicalize(dest_dir).map_err(|e| NativeArchiveError::IoError {
+        reason: format!("Failed to canonicalize '{}': {e}", dest_dir.display()),
+    })?;
+
+    let mut archive = ZipArchive::new(reader).map_err(|e| NativeArchiveError::ZipError {
+        reason: format!("Invalid ZIP archive: {e}"),
+    })?;
+
+    let mut txt_entries: Vec<(usize, PathBuf, u64)> = Vec::new();
+    for idx in 0..archive.len() {
+        let entry = archive.by_index(idx).map_err(|e| NativeArchiveError::ZipError {
+            reason: format!("Failed to read ZIP entry #{idx}: {e}"),
+        })?;
+        let raw_name = entry
+            .name()
+            .map_err(|e| NativeArchiveError::ZipError {
+                reason: format!("Invalid ZIP entry name at #{idx}: {e}"),
+            })?
+            .into_owned();
+
+        let relative_path = validate_and_resolve_relative(&raw_name)?;
+        if entry
+            .unix_mode()
+            .is_some_and(|mode| (mode & UNIX_FILE_TYPE_MASK) == UNIX_SYMLINK_TYPE)
+        {
+            return Err(NativeArchiveError::ZipSlip {
+                entry_name: raw_name,
+            });
+        }
+
+        let is_dir = entry.is_dir() || raw_name.ends_with('/') || raw_name.ends_with('\\');
+        if !is_dir && relative_path.as_os_str().is_empty() {
+            return Err(NativeArchiveError::ZipSlip {
+                entry_name: raw_name,
+            });
+        }
+
+        let has_macosx = raw_name
+            .replace('\\', "/")
+            .split('/')
+            .any(|seg| seg == "__MACOSX");
+        if has_macosx || is_dir {
+            continue;
+        }
+
+        let is_txt = relative_path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("txt"));
+        if is_txt {
+            txt_entries.push((idx, relative_path, entry.size()));
+        }
+    }
+
+    let (chosen_idx, chosen_rel, _) = select_primary_txt_entry(&txt_entries)
+        .ok_or(NativeArchiveError::NoTranscriptFound)?;
+
+    let out_path = canonical_dest_dir.join(&chosen_rel);
+    if !out_path.starts_with(&canonical_dest_dir) {
+        return Err(NativeArchiveError::ZipSlip {
+            entry_name: chosen_rel.to_string_lossy().into_owned(),
+        });
+    }
+    if let Some(parent) = out_path.parent() {
+        fs::create_dir_all(parent).map_err(|e| NativeArchiveError::IoError {
+            reason: format!("Failed to create parent dir '{}': {e}", parent.display()),
+        })?;
+        let canonical_parent = fs::canonicalize(parent).map_err(|e| NativeArchiveError::IoError {
+            reason: format!("Failed to verify parent dir '{}': {e}", parent.display()),
+        })?;
+        if !canonical_parent.starts_with(&canonical_dest_dir) {
+            return Err(NativeArchiveError::ZipSlip {
+                entry_name: chosen_rel.to_string_lossy().into_owned(),
+            });
+        }
+    }
+
+    let mut entry = archive.by_index(chosen_idx).map_err(|e| NativeArchiveError::ZipError {
+        reason: format!("Failed to reopen ZIP transcript entry #{chosen_idx}: {e}"),
+    })?;
+    let mut out_file = File::create(&out_path).map_err(|e| NativeArchiveError::IoError {
+        reason: format!("Failed to create file '{}': {e}", out_path.display()),
+    })?;
+    let mut buffer = vec![0u8; COPY_BUFFER_SIZE];
+    loop {
+        let read = entry.read(&mut buffer).map_err(|e| NativeArchiveError::ZipError {
+            reason: format!("Failed to read transcript entry: {e}"),
+        })?;
+        if read == 0 {
+            break;
+        }
+        out_file
+            .write_all(&buffer[..read])
+            .map_err(|e| NativeArchiveError::IoError {
+                reason: format!("Failed to write '{}': {e}", out_path.display()),
+            })?;
+    }
+
+    let canonical_out = fs::canonicalize(&out_path).map_err(|e| NativeArchiveError::IoError {
+        reason: format!("Failed to canonicalize '{}': {e}", out_path.display()),
+    })?;
+    if !canonical_out.starts_with(&canonical_dest_dir) || canonical_out == canonical_dest_dir {
+        let _ = fs::remove_file(&out_path);
+        return Err(NativeArchiveError::ZipSlip {
+            entry_name: chosen_rel.to_string_lossy().into_owned(),
+        });
+    }
+
+    Ok(canonical_out.to_string_lossy().into_owned())
+}
+
+fn select_primary_txt_entry(entries: &[(usize, PathBuf, u64)]) -> Option<(usize, PathBuf, u64)> {
+    if entries.is_empty() {
+        return None;
+    }
+    if let Some(found) = entries.iter().find(|(_, p, _)| {
+        p.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case("_chat.txt"))
+    }) {
+        return Some(found.clone());
+    }
+    if let Some(found) = entries.iter().find(|(_, p, _)| {
+        p.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| {
+                let lower = n.to_ascii_lowercase();
+                lower.starts_with("whatsapp chat") || lower.starts_with("chat whatsapp")
+            })
+    }) {
+        return Some(found.clone());
+    }
+    entries.iter().max_by_key(|(_, _, size)| *size).cloned()
 }
 
 fn validate_and_resolve_relative(entry_name: &str) -> Result<PathBuf, NativeArchiveError> {
@@ -346,5 +541,58 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(&parent);
+    }
+
+    #[test]
+    fn extract_transcript_only_validates_all_entries_and_skips_media() {
+        let dest = unique_temp_dir("probe_only");
+        let zip_bytes = build_zip_bytes(&[
+            ("__MACOSX/._chat.txt", "junk"),
+            ("notes.txt", "small"),
+            ("Chat WhatsApp dengan Budi.txt", "[25/12/24, 10:00:00] Budi: Halo"),
+            ("IMG-001.jpg", "fake-jpeg-bytes"),
+        ]);
+
+        let txt_path = extract_transcript_only_reader(Cursor::new(zip_bytes), &dest).unwrap();
+        assert_eq!(
+            Path::new(&txt_path).file_name().and_then(|n| n.to_str()),
+            Some("Chat WhatsApp dengan Budi.txt")
+        );
+        assert!(Path::new(&txt_path).exists());
+        assert!(!dest.join("notes.txt").exists());
+        assert!(!dest.join("IMG-001.jpg").exists());
+
+        let malicious = build_zip_bytes(&[
+            ("_chat.txt", "ok"),
+            ("../evil.jpg", "slip"),
+        ]);
+        let err = extract_transcript_only_reader(Cursor::new(malicious), &dest).unwrap_err();
+        assert!(matches!(err, NativeArchiveError::ZipSlip { .. }));
+
+        let _ = fs::remove_dir_all(&dest);
+    }
+
+    #[test]
+    fn extract_zip_incremental_skips_same_size_media_and_updates_changed_or_new() {
+        let dest = unique_temp_dir("incremental");
+        let existing_same = dest.join("same.jpg");
+        let existing_changed = dest.join("changed.jpg");
+        fs::write(&existing_same, b"12345").unwrap();
+        fs::write(&existing_changed, b"old").unwrap();
+
+        let zip_bytes = build_zip_bytes(&[
+            ("_chat.txt", "[25/12/24, 10:00:00] Alice: Updated"),
+            ("same.jpg", "abcde"),
+            ("changed.jpg", "new-longer"),
+            ("added.jpg", "fresh"),
+        ]);
+
+        let result = extract_zip_reader_with_mode(Cursor::new(zip_bytes), &dest, true).unwrap();
+        assert_eq!(fs::read(&existing_same).unwrap(), b"12345");
+        assert_eq!(fs::read(&existing_changed).unwrap(), b"new-longer");
+        assert_eq!(fs::read(dest.join("added.jpg")).unwrap(), b"fresh");
+        assert_eq!(result.media_paths.len(), 3);
+
+        let _ = fs::remove_dir_all(&dest);
     }
 }

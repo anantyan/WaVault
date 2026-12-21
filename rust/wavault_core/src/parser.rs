@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::io::BufRead;
 use std::path::Path;
 use std::sync::OnceLock;
@@ -6,7 +7,10 @@ use regex::Regex;
 
 use crate::date_parse::{normalize_timestamp, parse_to_epoch_millis, strip_invisible};
 use crate::dedup::{is_consecutive_duplicate, MediaHashCache};
-use crate::{NativeArchiveError, NativeMediaType, NativeParseSummary, NativeParsedMessage};
+use crate::{
+    NativeArchiveError, NativeDeltaConfig, NativeDeltaProbeResult, NativeDeltaStatus,
+    NativeMediaType, NativeMessageAnchor, NativeParseSummary, NativeParsedMessage,
+};
 
 const PREVIEW_MAX_CHARS: usize = 140;
 
@@ -58,10 +62,26 @@ struct HeaderMatch {
     remainder: String,
 }
 
+#[cfg(test)]
 pub fn parse_transcript_reader<R, F>(
-    mut reader: R,
+    reader: R,
     media_dir: Option<&Path>,
     zone_id: &str,
+    batch_size: usize,
+    on_batch: F,
+) -> Result<NativeParseSummary, NativeArchiveError>
+where
+    R: BufRead,
+    F: FnMut(Vec<NativeParsedMessage>) -> Result<(), NativeArchiveError>,
+{
+    parse_transcript_reader_from(reader, media_dir, zone_id, 0, batch_size, on_batch)
+}
+
+pub fn parse_transcript_reader_from<R, F>(
+    reader: R,
+    media_dir: Option<&Path>,
+    zone_id: &str,
+    skip_emit_before: i32,
     batch_size: usize,
     mut on_batch: F,
 ) -> Result<NativeParseSummary, NativeArchiveError>
@@ -70,6 +90,127 @@ where
     F: FnMut(Vec<NativeParsedMessage>) -> Result<(), NativeArchiveError>,
 {
     let mut batch: Vec<NativeParsedMessage> = Vec::with_capacity(batch_size);
+    let summary = stream_transcript(reader, media_dir, zone_id, |emitted| {
+        if emitted.sequence_index >= skip_emit_before {
+            batch.push(emitted.clone());
+            if batch.len() >= batch_size {
+                let to_emit = std::mem::take(&mut batch);
+                batch.reserve(batch_size);
+                on_batch(to_emit)?;
+            }
+        }
+        Ok(true)
+    })?;
+
+    if !batch.is_empty() {
+        let to_emit = std::mem::take(&mut batch);
+        on_batch(to_emit)?;
+    }
+
+    Ok(summary)
+}
+
+pub fn probe_delta_reader<R: BufRead>(
+    reader: R,
+    media_dir: Option<&Path>,
+    zone_id: &str,
+    config: &NativeDeltaConfig,
+) -> Result<NativeDeltaProbeResult, NativeArchiveError> {
+    if config.existing_message_count <= 0 || config.tail_messages.is_empty() {
+        return Ok(incompatible_result(0, 0));
+    }
+
+    let tail_map: HashMap<i32, &NativeMessageAnchor> = config
+        .tail_messages
+        .iter()
+        .map(|anchor| (anchor.sequence_index, anchor))
+        .collect();
+    let expected_tail_count = tail_map.len();
+    let mut matched_tail_count = 0usize;
+    let mut prefix_media_count = 0i32;
+    let mut aborted_incompatible = false;
+
+    let summary = stream_transcript(reader, media_dir, zone_id, |emitted| {
+        let seq = emitted.sequence_index;
+        if seq == 0 && !anchor_matches(&config.first_message, emitted) {
+            aborted_incompatible = true;
+            return Ok(false);
+        }
+        if seq < config.existing_message_count {
+            if emitted.media_type != NativeMediaType::None {
+                prefix_media_count += 1;
+            }
+            if let Some(expected_tail) = tail_map.get(&seq) {
+                if !anchor_matches(expected_tail, emitted) {
+                    aborted_incompatible = true;
+                    return Ok(false);
+                }
+                matched_tail_count += 1;
+            }
+        }
+        Ok(true)
+    })?;
+
+    if aborted_incompatible
+        || summary.parsed_messages < config.existing_message_count
+        || matched_tail_count != expected_tail_count
+        || prefix_media_count != config.existing_media_message_count
+    {
+        return Ok(incompatible_result(
+            summary.processed_lines,
+            summary.skipped_duplicates,
+        ));
+    }
+
+    let new_messages = summary.parsed_messages - config.existing_message_count;
+    let status = if new_messages == 0 {
+        NativeDeltaStatus::UpToDate
+    } else {
+        NativeDeltaStatus::Compatible
+    };
+
+    Ok(NativeDeltaProbeResult {
+        status,
+        total_messages: summary.parsed_messages,
+        new_messages,
+        processed_lines: summary.processed_lines,
+        last_message_preview: summary.last_message_preview,
+        last_message_epoch: summary.last_message_epoch,
+        skipped_duplicates: summary.skipped_duplicates,
+    })
+}
+
+fn anchor_matches(expected: &NativeMessageAnchor, actual: &NativeParsedMessage) -> bool {
+    expected.sequence_index == actual.sequence_index
+        && expected.timestamp_epoch == actual.timestamp_epoch
+        && expected.sender == actual.sender
+        && expected.content == actual.content
+        && expected.media_relative_path == actual.media_relative_path
+        && expected.media_type == actual.media_type
+}
+
+fn incompatible_result(processed_lines: i32, skipped_duplicates: i32) -> NativeDeltaProbeResult {
+    NativeDeltaProbeResult {
+        status: NativeDeltaStatus::Incompatible,
+        total_messages: 0,
+        new_messages: 0,
+        processed_lines,
+        last_message_preview: None,
+        last_message_epoch: 0,
+        skipped_duplicates,
+    }
+}
+
+fn stream_transcript<R, F>(
+    mut reader: R,
+    media_dir: Option<&Path>,
+    zone_id: &str,
+    mut on_message: F,
+) -> Result<NativeParseSummary, NativeArchiveError>
+where
+    R: BufRead,
+    F: FnMut(&NativeParsedMessage) -> Result<bool, NativeArchiveError>,
+{
     let mut pending: Option<PendingMessage> = None;
     let mut last_emitted: Option<NativeParsedMessage> = None;
     let mut hash_cache = MediaHashCache::new(media_dir);
@@ -104,19 +245,26 @@ where
 
         if let Some(header) = match_header(&cleaned_line, zone_id) {
             if let Some(current) = pending.take() {
-                flush_pending(
+                let keep_going = flush_pending(
                     current,
                     &mut last_emitted,
                     &mut hash_cache,
-                    &mut batch,
-                    batch_size,
                     &mut next_sequence_index,
                     &mut parsed_messages,
                     &mut skipped_duplicates,
                     &mut last_message_preview,
                     &mut last_message_epoch,
-                    &mut on_batch,
+                    &mut on_message,
                 )?;
+                if !keep_going {
+                    return Ok(NativeParseSummary {
+                        processed_lines,
+                        parsed_messages,
+                        last_message_preview,
+                        last_message_epoch,
+                        skipped_duplicates,
+                    });
+                }
             }
             let (sender, body) = split_sender_and_body(&header.remainder);
             pending = Some(PendingMessage {
@@ -132,24 +280,17 @@ where
     }
 
     if let Some(current) = pending.take() {
-        flush_pending(
+        let _ = flush_pending(
             current,
             &mut last_emitted,
             &mut hash_cache,
-            &mut batch,
-            batch_size,
             &mut next_sequence_index,
             &mut parsed_messages,
             &mut skipped_duplicates,
             &mut last_message_preview,
             &mut last_message_epoch,
-            &mut on_batch,
+            &mut on_message,
         )?;
-    }
-
-    if !batch.is_empty() {
-        let to_emit = std::mem::take(&mut batch);
-        on_batch(to_emit)?;
     }
 
     Ok(NativeParseSummary {
@@ -166,25 +307,23 @@ fn flush_pending<F>(
     current: PendingMessage,
     last_emitted: &mut Option<NativeParsedMessage>,
     hash_cache: &mut MediaHashCache,
-    batch: &mut Vec<NativeParsedMessage>,
-    batch_size: usize,
     next_sequence_index: &mut i32,
     parsed_messages: &mut i32,
     skipped_duplicates: &mut i32,
     last_message_preview: &mut Option<String>,
     last_message_epoch: &mut i64,
-    on_batch: &mut F,
-) -> Result<(), NativeArchiveError>
+    on_message: &mut F,
+) -> Result<bool, NativeArchiveError>
 where
-    F: FnMut(Vec<NativeParsedMessage>) -> Result<(), NativeArchiveError>,
+    F: FnMut(&NativeParsedMessage) -> Result<bool, NativeArchiveError>,
 {
     let finalized = finalize_message(current);
     if !should_emit(&finalized) {
-        return Ok(());
+        return Ok(true);
     }
     if is_consecutive_duplicate(last_emitted.as_ref(), &finalized, hash_cache) {
         *skipped_duplicates += 1;
-        return Ok(());
+        return Ok(true);
     }
 
     let mut emitted = finalized;
@@ -193,15 +332,9 @@ where
     *last_message_preview = Some(preview_of(&emitted.content));
     *last_message_epoch = emitted.timestamp_epoch;
     *parsed_messages += 1;
-    *last_emitted = Some(emitted.clone());
-    batch.push(emitted);
-
-    if batch.len() >= batch_size {
-        let to_emit = std::mem::take(batch);
-        batch.reserve(batch_size);
-        on_batch(to_emit)?;
-    }
-    Ok(())
+    let keep_going = on_message(&emitted)?;
+    *last_emitted = Some(emitted);
+    Ok(keep_going)
 }
 
 fn preview_of(text: &str) -> String {
@@ -508,5 +641,123 @@ mod tests {
         )
         .unwrap();
         assert_eq!(summary.last_message_preview.unwrap().chars().count(), 140);
+    }
+
+    fn to_anchor(msg: &NativeParsedMessage) -> NativeMessageAnchor {
+        NativeMessageAnchor {
+            sequence_index: msg.sequence_index,
+            timestamp_epoch: msg.timestamp_epoch,
+            sender: msg.sender.clone(),
+            content: msg.content.clone(),
+            media_relative_path: msg.media_relative_path.clone(),
+            media_type: msg.media_type,
+        }
+    }
+
+    #[test]
+    fn probe_delta_reports_up_to_date_compatible_and_incompatible_cases() {
+        let base = [
+            "25/12/2024, 09:00 - Alice: Halo",
+            "25/12/2024, 09:01 - Bob: IMG-1.jpg (file attached)",
+            "25/12/2024, 09:02 - Alice: Apa kabar",
+        ]
+        .join("\n");
+
+        let mut base_msgs = Vec::new();
+        parse_transcript_reader(Cursor::new(base.as_bytes()), None, "UTC", 50, |b| {
+            base_msgs.extend(b);
+            Ok(())
+        })
+        .unwrap();
+
+        let config = NativeDeltaConfig {
+            existing_message_count: 3,
+            existing_media_message_count: 1,
+            first_message: to_anchor(&base_msgs[0]),
+            tail_messages: vec![to_anchor(&base_msgs[1]), to_anchor(&base_msgs[2])],
+        };
+
+        // 1. Identical archive -> UpToDate
+        let up_to_date =
+            probe_delta_reader(Cursor::new(base.as_bytes()), None, "UTC", &config).unwrap();
+        assert_eq!(up_to_date.status, NativeDeltaStatus::UpToDate);
+        assert_eq!(up_to_date.new_messages, 0);
+
+        // 2. Appended message -> Compatible (1 new message)
+        let extended = format!("{base}\n25/12/2024, 09:03 - Bob: Baik!");
+        let compatible =
+            probe_delta_reader(Cursor::new(extended.as_bytes()), None, "UTC", &config).unwrap();
+        assert_eq!(compatible.status, NativeDeltaStatus::Compatible);
+        assert_eq!(compatible.total_messages, 4);
+        assert_eq!(compatible.new_messages, 1);
+
+        // 3. Head mismatch -> Incompatible
+        let bad_head = base.replace("Halo", "Beda");
+        assert_eq!(
+            probe_delta_reader(Cursor::new(bad_head.as_bytes()), None, "UTC", &config)
+                .unwrap()
+                .status,
+            NativeDeltaStatus::Incompatible
+        );
+
+        // 4. Tail edited -> Incompatible
+        let bad_tail = base.replace("Apa kabar", "Sudah diedit");
+        assert_eq!(
+            probe_delta_reader(Cursor::new(bad_tail.as_bytes()), None, "UTC", &config)
+                .unwrap()
+                .status,
+            NativeDeltaStatus::Incompatible
+        );
+
+        // 5. Truncated export -> Incompatible
+        let truncated = "25/12/2024, 09:00 - Alice: Halo\n25/12/2024, 09:01 - Bob: IMG-1.jpg (file attached)";
+        assert_eq!(
+            probe_delta_reader(Cursor::new(truncated.as_bytes()), None, "UTC", &config)
+                .unwrap()
+                .status,
+            NativeDeltaStatus::Incompatible
+        );
+
+        // 6. Media count mismatch (e.g. re-export without media) -> Incompatible
+        let mut wrong_media_cfg = config.clone();
+        wrong_media_cfg.existing_media_message_count = 2;
+        assert_eq!(
+            probe_delta_reader(Cursor::new(base.as_bytes()), None, "UTC", &wrong_media_cfg)
+                .unwrap()
+                .status,
+            NativeDeltaStatus::Incompatible
+        );
+    }
+
+    #[test]
+    fn parse_transcript_reader_from_emits_only_new_messages_and_preserves_boundary_dedup() {
+        let transcript = [
+            "25/12/2024, 09:00 - Alice: Halo",
+            "25/12/2024, 09:01 - Bob: IMG-1.jpg (file attached)",
+            // Duplicate of seq 1 across the skip boundary -> MUST be skipped!
+            "25/12/2024, 09:01 - Bob: IMG-1.jpg (file attached)",
+            "25/12/2024, 09:02 - Bob: Pesan baru",
+        ]
+        .join("\n");
+
+        let mut emitted = Vec::new();
+        let summary = parse_transcript_reader_from(
+            Cursor::new(transcript.as_bytes()),
+            None,
+            "UTC",
+            2,
+            50,
+            |batch| {
+                emitted.extend(batch);
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        assert_eq!(summary.parsed_messages, 3);
+        assert_eq!(summary.skipped_duplicates, 1);
+        assert_eq!(emitted.len(), 1);
+        assert_eq!(emitted[0].sequence_index, 2);
+        assert_eq!(emitted[0].content, "Pesan baru");
     }
 }

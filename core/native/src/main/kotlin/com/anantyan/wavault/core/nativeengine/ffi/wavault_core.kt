@@ -753,11 +753,19 @@ internal object IntegrityCheckingUniffiLib {
     }
 
     internal fun ensureInitialized() = Unit
+    external fun uniffi_wavault_core_checksum_func_extract_whatsapp_transcript_only(
+    ): Int
     external fun uniffi_wavault_core_checksum_func_extract_whatsapp_zip(
+    ): Int
+    external fun uniffi_wavault_core_checksum_func_extract_whatsapp_zip_incremental(
     ): Int
     external fun uniffi_wavault_core_checksum_func_parse_whatsapp_timestamp_millis(
     ): Int
     external fun uniffi_wavault_core_checksum_func_parse_whatsapp_transcript(
+    ): Int
+    external fun uniffi_wavault_core_checksum_func_parse_whatsapp_transcript_from(
+    ): Int
+    external fun uniffi_wavault_core_checksum_func_probe_whatsapp_delta(
     ): Int
     external fun uniffi_wavault_core_checksum_method_nativemessagebatchcallback_on_batch(
     ): Int
@@ -780,11 +788,19 @@ internal object UniffiLib {
     internal fun ensureInitialized() = Unit
     external fun uniffi_wavault_core_fn_init_callback_vtable_nativemessagebatchcallback(`vtable`: UniffiVTableCallbackInterfaceNativeMessageBatchCallback,
     ): Unit
+    external fun uniffi_wavault_core_fn_func_extract_whatsapp_transcript_only(`zipPath`: RustBuffer.ByValue,`destDir`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_wavault_core_fn_func_extract_whatsapp_zip(`zipPath`: RustBuffer.ByValue,`destDir`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_wavault_core_fn_func_extract_whatsapp_zip_incremental(`zipPath`: RustBuffer.ByValue,`destDir`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_wavault_core_fn_func_parse_whatsapp_timestamp_millis(`raw`: RustBuffer.ByValue,`zoneId`: RustBuffer.ByValue,`preferMonthFirst`: Byte,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_wavault_core_fn_func_parse_whatsapp_transcript(`transcriptPath`: RustBuffer.ByValue,`mediaDir`: RustBuffer.ByValue,`zoneId`: RustBuffer.ByValue,`batchSize`: Int,`callback`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_wavault_core_fn_func_parse_whatsapp_transcript_from(`transcriptPath`: RustBuffer.ByValue,`mediaDir`: RustBuffer.ByValue,`zoneId`: RustBuffer.ByValue,`skipMessages`: Int,`batchSize`: Int,`callback`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_wavault_core_fn_func_probe_whatsapp_delta(`transcriptPath`: RustBuffer.ByValue,`mediaDir`: RustBuffer.ByValue,`zoneId`: RustBuffer.ByValue,`config`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun ffi_wavault_core_rustbuffer_alloc(`size`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1177,6 +1193,117 @@ public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
 
 
 
+data class NativeDeltaConfig (
+    var `existingMessageCount`: kotlin.Int
+    , 
+    var `existingMediaMessageCount`: kotlin.Int
+    , 
+    var `firstMessage`: NativeMessageAnchor
+    , 
+    var `tailMessages`: List<NativeMessageAnchor>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNativeDeltaConfig: FfiConverterRustBuffer<NativeDeltaConfig> {
+    override fun read(buf: ByteBuffer): NativeDeltaConfig {
+        return NativeDeltaConfig(
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterTypeNativeMessageAnchor.read(buf),
+            FfiConverterSequenceTypeNativeMessageAnchor.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: NativeDeltaConfig) = (
+            FfiConverterInt.allocationSize(value.`existingMessageCount`) +
+            FfiConverterInt.allocationSize(value.`existingMediaMessageCount`) +
+            FfiConverterTypeNativeMessageAnchor.allocationSize(value.`firstMessage`) +
+            FfiConverterSequenceTypeNativeMessageAnchor.allocationSize(value.`tailMessages`)
+    )
+
+    override fun write(value: NativeDeltaConfig, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`existingMessageCount`, buf)
+            FfiConverterInt.write(value.`existingMediaMessageCount`, buf)
+            FfiConverterTypeNativeMessageAnchor.write(value.`firstMessage`, buf)
+            FfiConverterSequenceTypeNativeMessageAnchor.write(value.`tailMessages`, buf)
+    }
+}
+
+
+
+data class NativeDeltaProbeResult (
+    var `status`: NativeDeltaStatus
+    , 
+    var `totalMessages`: kotlin.Int
+    , 
+    var `newMessages`: kotlin.Int
+    , 
+    var `processedLines`: kotlin.Int
+    , 
+    var `lastMessagePreview`: kotlin.String?
+    , 
+    var `lastMessageEpoch`: kotlin.Long
+    , 
+    var `skippedDuplicates`: kotlin.Int
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNativeDeltaProbeResult: FfiConverterRustBuffer<NativeDeltaProbeResult> {
+    override fun read(buf: ByteBuffer): NativeDeltaProbeResult {
+        return NativeDeltaProbeResult(
+            FfiConverterTypeNativeDeltaStatus.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: NativeDeltaProbeResult) = (
+            FfiConverterTypeNativeDeltaStatus.allocationSize(value.`status`) +
+            FfiConverterInt.allocationSize(value.`totalMessages`) +
+            FfiConverterInt.allocationSize(value.`newMessages`) +
+            FfiConverterInt.allocationSize(value.`processedLines`) +
+            FfiConverterOptionalString.allocationSize(value.`lastMessagePreview`) +
+            FfiConverterLong.allocationSize(value.`lastMessageEpoch`) +
+            FfiConverterInt.allocationSize(value.`skippedDuplicates`)
+    )
+
+    override fun write(value: NativeDeltaProbeResult, buf: ByteBuffer) {
+            FfiConverterTypeNativeDeltaStatus.write(value.`status`, buf)
+            FfiConverterInt.write(value.`totalMessages`, buf)
+            FfiConverterInt.write(value.`newMessages`, buf)
+            FfiConverterInt.write(value.`processedLines`, buf)
+            FfiConverterOptionalString.write(value.`lastMessagePreview`, buf)
+            FfiConverterLong.write(value.`lastMessageEpoch`, buf)
+            FfiConverterInt.write(value.`skippedDuplicates`, buf)
+    }
+}
+
+
+
 data class NativeExtractedArchive (
     var `chatTxtPath`: kotlin.String
     , 
@@ -1210,6 +1337,64 @@ public object FfiConverterTypeNativeExtractedArchive: FfiConverterRustBuffer<Nat
     override fun write(value: NativeExtractedArchive, buf: ByteBuffer) {
             FfiConverterString.write(value.`chatTxtPath`, buf)
             FfiConverterSequenceString.write(value.`mediaPaths`, buf)
+    }
+}
+
+
+
+data class NativeMessageAnchor (
+    var `sequenceIndex`: kotlin.Int
+    , 
+    var `timestampEpoch`: kotlin.Long
+    , 
+    var `sender`: kotlin.String?
+    , 
+    var `content`: kotlin.String
+    , 
+    var `mediaRelativePath`: kotlin.String?
+    , 
+    var `mediaType`: NativeMediaType
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNativeMessageAnchor: FfiConverterRustBuffer<NativeMessageAnchor> {
+    override fun read(buf: ByteBuffer): NativeMessageAnchor {
+        return NativeMessageAnchor(
+            FfiConverterInt.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterTypeNativeMediaType.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: NativeMessageAnchor) = (
+            FfiConverterInt.allocationSize(value.`sequenceIndex`) +
+            FfiConverterLong.allocationSize(value.`timestampEpoch`) +
+            FfiConverterOptionalString.allocationSize(value.`sender`) +
+            FfiConverterString.allocationSize(value.`content`) +
+            FfiConverterOptionalString.allocationSize(value.`mediaRelativePath`) +
+            FfiConverterTypeNativeMediaType.allocationSize(value.`mediaType`)
+    )
+
+    override fun write(value: NativeMessageAnchor, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`sequenceIndex`, buf)
+            FfiConverterLong.write(value.`timestampEpoch`, buf)
+            FfiConverterOptionalString.write(value.`sender`, buf)
+            FfiConverterString.write(value.`content`, buf)
+            FfiConverterOptionalString.write(value.`mediaRelativePath`, buf)
+            FfiConverterTypeNativeMediaType.write(value.`mediaType`, buf)
     }
 }
 
@@ -1493,6 +1678,41 @@ public object FfiConverterTypeNativeArchiveError : FfiConverterRustBuffer<Native
 
 
 
+enum class NativeDeltaStatus {
+    
+    UP_TO_DATE,
+    COMPATIBLE,
+    INCOMPATIBLE;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNativeDeltaStatus: FfiConverterRustBuffer<NativeDeltaStatus> {
+    override fun read(buf: ByteBuffer) = try {
+        NativeDeltaStatus.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: NativeDeltaStatus) = 4UL
+
+    override fun write(value: NativeDeltaStatus, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
 enum class NativeMediaType {
     
     NONE,
@@ -1692,6 +1912,34 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeNativeMessageAnchor: FfiConverterRustBuffer<List<NativeMessageAnchor>> {
+    override fun read(buf: ByteBuffer): List<NativeMessageAnchor> {
+        val len = buf.getInt()
+        return List<NativeMessageAnchor>(len) {
+            FfiConverterTypeNativeMessageAnchor.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<NativeMessageAnchor>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeNativeMessageAnchor.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<NativeMessageAnchor>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeNativeMessageAnchor.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeNativeParsedMessage: FfiConverterRustBuffer<List<NativeParsedMessage>> {
     override fun read(buf: ByteBuffer): List<NativeParsedMessage> {
         val len = buf.getInt()
@@ -1713,10 +1961,36 @@ public object FfiConverterSequenceTypeNativeParsedMessage: FfiConverterRustBuffe
         }
     }
 }
+    @Throws(NativeArchiveException::class) fun `extractWhatsappTranscriptOnly`(`zipPath`: kotlin.String, `destDir`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(NativeArchiveException) { _status ->
+    UniffiLib.uniffi_wavault_core_fn_func_extract_whatsapp_transcript_only(
+    
+        
+        FfiConverterString.lower(`zipPath`),
+        FfiConverterString.lower(`destDir`),_status)
+}
+    )
+    }
+    
+
     @Throws(NativeArchiveException::class) fun `extractWhatsappZip`(`zipPath`: kotlin.String, `destDir`: kotlin.String): NativeExtractedArchive {
             return FfiConverterTypeNativeExtractedArchive.lift(
     uniffiRustCallWithError(NativeArchiveException) { _status ->
     UniffiLib.uniffi_wavault_core_fn_func_extract_whatsapp_zip(
+    
+        
+        FfiConverterString.lower(`zipPath`),
+        FfiConverterString.lower(`destDir`),_status)
+}
+    )
+    }
+    
+
+    @Throws(NativeArchiveException::class) fun `extractWhatsappZipIncremental`(`zipPath`: kotlin.String, `destDir`: kotlin.String): NativeExtractedArchive {
+            return FfiConverterTypeNativeExtractedArchive.lift(
+    uniffiRustCallWithError(NativeArchiveException) { _status ->
+    UniffiLib.uniffi_wavault_core_fn_func_extract_whatsapp_zip_incremental(
     
         
         FfiConverterString.lower(`zipPath`),
@@ -1750,6 +2024,38 @@ public object FfiConverterSequenceTypeNativeParsedMessage: FfiConverterRustBuffe
         FfiConverterString.lower(`zoneId`),
         FfiConverterUInt.lower(`batchSize`),
         FfiConverterTypeNativeMessageBatchCallback.lower(`callback`),_status)
+}
+    )
+    }
+    
+
+    @Throws(NativeArchiveException::class) fun `parseWhatsappTranscriptFrom`(`transcriptPath`: kotlin.String, `mediaDir`: kotlin.String?, `zoneId`: kotlin.String, `skipMessages`: kotlin.UInt, `batchSize`: kotlin.UInt, `callback`: NativeMessageBatchCallback): NativeParseSummary {
+            return FfiConverterTypeNativeParseSummary.lift(
+    uniffiRustCallWithError(NativeArchiveException) { _status ->
+    UniffiLib.uniffi_wavault_core_fn_func_parse_whatsapp_transcript_from(
+    
+        
+        FfiConverterString.lower(`transcriptPath`),
+        FfiConverterOptionalString.lower(`mediaDir`),
+        FfiConverterString.lower(`zoneId`),
+        FfiConverterUInt.lower(`skipMessages`),
+        FfiConverterUInt.lower(`batchSize`),
+        FfiConverterTypeNativeMessageBatchCallback.lower(`callback`),_status)
+}
+    )
+    }
+    
+
+    @Throws(NativeArchiveException::class) fun `probeWhatsappDelta`(`transcriptPath`: kotlin.String, `mediaDir`: kotlin.String?, `zoneId`: kotlin.String, `config`: NativeDeltaConfig): NativeDeltaProbeResult {
+            return FfiConverterTypeNativeDeltaProbeResult.lift(
+    uniffiRustCallWithError(NativeArchiveException) { _status ->
+    UniffiLib.uniffi_wavault_core_fn_func_probe_whatsapp_delta(
+    
+        
+        FfiConverterString.lower(`transcriptPath`),
+        FfiConverterOptionalString.lower(`mediaDir`),
+        FfiConverterString.lower(`zoneId`),
+        FfiConverterTypeNativeDeltaConfig.lower(`config`),_status)
 }
     )
     }

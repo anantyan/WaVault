@@ -24,7 +24,9 @@ object DatabaseModule {
         context,
         WaVaultDatabase::class.java,
         WaVaultDatabase.DATABASE_NAME,
-    ).build()
+    )
+        .addMigrations(WaVaultDatabase.MIGRATION_1_2)
+        .build()
 
     @Provides
     fun provideChatRoomDao(database: WaVaultDatabase): ChatRoomDao =
