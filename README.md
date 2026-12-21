@@ -1,136 +1,252 @@
-# WaVault — Offline-First WhatsApp Archive Viewer
+<p align="center">
+  <img src="docs/brand/wavault-icon.svg" width="112" height="112" alt="WaVault icon: a teal chat bubble with a vault padlock">
+</p>
 
-WaVault is a privacy-first, local-storage Android application for importing, archiving, reading, searching, and analyzing exported WhatsApp conversations (`.zip` archives with media or standalone `.txt` transcripts) without any cloud upload of chat data. (`ML Kit Entity Extraction` merges `INTERNET` solely to download its on-device English entity model once; chat transcripts and media stay exclusively on your device.)
+<h1 align="center">WaVault</h1>
 
-- **Package**: `com.anantyan.wavault`
-- **License**: MIT ([LICENSE](LICENSE))
-- **Platform**: Native Android (100% Kotlin + Jetpack Compose + Material Design 3)
-- **SDK Targets**: `minSdk = 26` (Android 8.0), `targetSdk = 35`, `compileSdk = 36`
-- **Toolchain**: AGP `9.0.1` (Built-in Kotlin), Kotlin `2.3.20`, Gradle `9.1.0`, JVM `17`
+<p align="center">
+  <b>Keep, read, search, and analyze exported WhatsApp chats completely on your phone.</b><br>
+  An offline-first Android archive viewer built with Kotlin + Jetpack Compose<br>
+  and a native Rust (UniFFI) engine for safe extraction, fast streaming parsing, and delta updates.
+</p>
 
----
+<p align="center">
+  <img alt="Kotlin + Rust (UniFFI)" src="https://img.shields.io/badge/Kotlin%20%2B%20Rust-UniFFI%200.33-b7410e?style=flat-square&logo=rust">
+  <img alt="Android 8.0+ (API 26–36)" src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026%E2%80%9336)-3ddc84?style=flat-square&logo=android&logoColor=white">
+  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-3a3a3a?style=flat-square">
+  <br>
+  <a href="https://github.com/anantyan/WaVault/actions/workflows/android-ci.yml"><img alt="Android CI/CD" src="https://github.com/anantyan/WaVault/actions/workflows/android-ci.yml/badge.svg"></a>
+  <a href="https://github.com/anantyan/WaVault/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/anantyan/WaVault?style=flat-square&color=28665E"></a>
+</p>
 
-## 1. Design System — New Material 3 & Anti-AI-Slop Guidelines
+<p align="center">
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#two-ways-to-import">Two ways to import</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#under-the-hood">Under the hood</a> ·
+  <a href="#privacy--security">Privacy &amp; security</a> ·
+  <a href="#get-started">Get started</a> ·
+  <a href="#status">Status</a> ·
+  <a href="#downloads">Downloads</a> ·
+  <a href="#license">License</a>
+</p>
 
-WaVault follows authentic **Material Design 3 (Material You)** discipline designed for long-form reading and high-density message archives:
+<br>
 
-- **Dynamic Color & Tonal Fallbacks**:
-  - **API 31+ (Android 12+)**: Uses `dynamicLightColorScheme` and `dynamicDarkColorScheme` derived from the user's system wallpaper.
-  - **Curated Neutral Fallback**: Warm sage/teal accents on warm neutral surfaces for Light Mode, and soft charcoal/slate surfaces with muted sage-mint accents for Dark Mode (zero harsh `#000000` pure-black contrast shock).
-- **Anti-AI-Slop Visual Rules**:
-  - **Zero** neon gradients, **zero** glowing drop shadows, **zero** glassmorphism blur cards, and **zero** decorative clutter.
-  - Elevation is communicated strictly via borderless Material 3 tonal surface hierarchy (`surfaceContainerLowest` → `surfaceContainerLow` → `surfaceContainer` → `surfaceContainerHigh` → `surfaceContainerHighest`), matching the unified `TonalCard` and grouped `SettingsScreen` layout.
-- **Shape & Containment**:
-  - Cards & vault banners: `20dp`–`24dp` corner radius (`TonalCard`).
-  - Chat bubbles (`ChatBubbleSurface`): `16dp` outer corners with `4dp` grouped tail corners to visually cluster consecutive messages from the same sender.
-  - Outgoing bubbles use `primaryContainer` / `onPrimaryContainer`; incoming bubbles use `surfaceContainerHigh` / `onSurface`.
-- **Typography & Tabular Figures**:
-  - Full Material 3 type scale (`displaySmall` through `labelSmall`).
-  - Tabular numeric figures (`fontFeatureSettings = "tnum"`) enforced on timestamps, message counters, and analytics metrics to prevent horizontal jitter during scrolling and transitions.
+> [!NOTE]
+> **Your chat archives stay on your device.** WaVault has no account system, no telemetry, and no cloud upload.
+> The merged `INTERNET` permission comes solely from on-device **ML Kit Entity Extraction**, which downloads its ~12 MB model once when you scan the *Info Penting* tab.
 
----
+<br>
 
-## 2. Motion & Smooth Animated Transitions
+<table>
+  <tr>
+    <td width="25%" valign="top">
+      <h3>🦀 Rust + UniFFI Engine</h3>
+      Safe ZIP extraction, streaming transcript parsing, lazy SHA-256 duplicate filtering, and delta/incremental replace across <code>arm64-v8a</code>, <code>armeabi-v7a</code>, and <code>x86_64</code> (16 KB ELF page-aligned).
+    </td>
+    <td width="25%" valign="top">
+      <h3>⚡ Smooth at 100k+ Chats</h3>
+      Powered by Paging <code>3.5.3</code> with a bounded in-memory window (<code>maxSize = 300</code>), per-room scroll restoration, flicker-free jump-to-bottom, and indexed SQLite FTS4 search.
+    </td>
+    <td width="25%" valign="top">
+      <h3>🔒 Local-First Privacy</h3>
+      Zero cloud uploads, <code>allowBackup="false"</code>, strict Zip Slip and symlink rejection, <code>content://</code> URI enforcement, offline link safety warnings, and Biometric / Device Credential lock.
+    </td>
+    <td width="25%" valign="top">
+      <h3>🎨 Material 3 Craft</h3>
+      Dynamic Material You colors with warm neutral fallbacks, adaptive two-pane layout on tablets/foldables, inline Coil 3 media, Media3 playback, built-in PDF/vCard/text viewers, and local insights.
+    </td>
+  </tr>
+</table>
 
-- **Spring Physics (`WaVaultMotion`)**:
-  - Standard physics tokens: `Spring.DampingRatioNoBouncy` with `Spring.StiffnessMediumLow` (`WaVaultMotion.standardSpring()` and `WaVaultMotion.boundsTransform()`).
-- **Container Transform (`SharedTransitionLayout`)**:
-  - Shared-element `sharedBounds` transitions bridge Chat Room cards in `:feature:home` directly to the top conversation header in `:feature:chatdetail`.
-- **System Integration**:
-  - Edge-to-edge rendering via `enableEdgeToEdge()` and proper `Scaffold` / `WindowInsets` handling (`statusBars`, `navigationBars`, `ime`).
-  - Native Predictive Back navigation enabled via `android:enableOnBackInvokedCallback="true"`.
+<br>
 
----
+<p align="center">
+  <table>
+    <tr>
+      <td width="25%" align="center" valign="top">
+        <img src="docs/images/home.png" alt="WaVault Home screen showing two imported WhatsApp archives, total message count, and storage size" width="100%"><br>
+        <sub><b>Vault Home:</b> imported rooms, sizes, and instant import FAB.</sub>
+      </td>
+      <td width="25%" align="center" valign="top">
+        <img src="docs/images/chat-detail.png" alt="WaVault chat viewer with grouped bubbles, edited indicator, document attachment card, date divider, and jump-to-bottom button" width="100%"><br>
+        <sub><b>Chat Viewer:</b> grouped bubbles, edited tags, docs, and jump-to-bottom.</sub>
+      </td>
+      <td width="25%" align="center" valign="top">
+        <img src="docs/images/search.png" alt="WaVault offline FTS4 search screen showing highlighted matches for release across multiple chat archives" width="100%"><br>
+        <sub><b>Offline Search:</b> instant FTS4 matches with room &amp; media filters.</sub>
+      </td>
+      <td width="25%" align="center" valign="top">
+        <img src="docs/images/insights.png" alt="WaVault Insights screen displaying total indexed messages, text vs media ratio, top senders, and 24-hour activity chart" width="100%"><br>
+        <sub><b>Vault Insights:</b> SQLite counts, top senders, and 24-hour activity.</sub>
+      </td>
+    </tr>
+  </table>
+</p>
 
-## 3. Functional Requirements (`FR-01` – `FR-08`)
+<br>
 
-| ID | Feature | Scope Summary |
-| :--- | :--- | :--- |
-| **FR-01** | **SAF Import & Safe Extraction** | Import `.zip` archives and `.txt` exports via Storage Access Framework (SAF) or Android Share Sheet (`ACTION_SEND` / `ACTION_SEND_MULTIPLE`) using `WorkManager` streaming ingestion with strict Zip Slip validation and `content://` URI enforcement. |
-| **FR-02** | **Multi-Format Text Parser** | Parse Android (`dd/MM/yyyy` / `dd.MM.yyyy`) and iOS (`[date, time]`) formats, 12h/24h clocks (including `\u202F`), invisible bidi marks, multiline messages, media tags, and system events in pure Kotlin. |
-| **FR-03** | **Vault Home & Room Management** | Manage imported chat rooms (rename, atomic delete DB + media dir), real-time WorkManager progress indicator, adaptive `NavigableListDetailPaneScaffold`, and quick entry to search, analytics, & settings. |
-| **FR-04** | **High-Performance Read-Only Chat Viewer** | Smooth reversed-timeline reading via `Paging 3` + `Room` (`ORDER BY sequence_index DESC`), sticky date dividers, grouped sender bubbles, clean `<Media tidak disertakan>` caption banners, offline link safety inspection dialog, jump-to-message tonal highlight, and owner identity / "Saya" sender matching. |
-| **FR-05** | **Local Media & Multi-Format Document Viewer** | Display locally extracted photos/stickers via `Coil 3` with full-screen pinch-to-zoom, inline voice note & video playback via `Media3`, built-in offline `PdfRenderer` viewer (`.pdf`), inline text viewer, `.vcf` contact card viewer with decoded Base64 contact photos, `.apk` safety prompt, and least-privilege `FileProvider` handoff. |
-| **FR-06** | **Instant Full-Text Search** | Offline search backed by Room `FTS4` (`FtsQuerySanitizer`) with animated room/media/sender/date filters, highlighted snippets, and accurate jump-to-message scrolling. |
-| **FR-07** | **On-Device Insights & Entities** | Local SQLite chat statistics (message counts, top senders, 24h histogram, 7-day breakdown, monthly trend) plus on-device `ML Kit Entity Extraction` (`DATE_TIME`, `PHONE`, `URL`, `EMAIL`, `ADDRESS`) with jump-to-source message. |
-| **FR-08** | **Settings & Biometric Vault Lock** | Material 3 Expressive grouped settings backed by `DataStore Preferences` (Owner Phone/Display Name for automatic right-hand bubbles, Theme Mode, Material You Dynamic Color, Font Scale `0.85x–1.30x`), `BiometricPrompt` lock (`BIOMETRIC_STRONG or DEVICE_CREDENTIAL`) guarded by `BiometricManager`, and `allowBackup="false"`. |
+## How it works
 
----
+WaVault processes every archive in the background via `WorkManager` so reading and navigation never stutter, even on 25,000–100,000+ message exports:
 
-## 4. Architecture & Gradle Multi-Module Structure
+1. **Pick or Share:** send an exported `.zip` or `.txt` straight from WhatsApp's share sheet, or pick one from local storage through Android's Storage Access Framework (SAF).
+2. **Probe & Extract in Rust:** every entry in a `.zip` is validated against Zip Slip and symlink escapes before writing. For an existing room, Rust extracts **only the primary `.txt` transcript** first and checks its head, last 5 messages, and media count against Room:
+   - **`UP_TO_DATE`:** finishes immediately — zero new rows, zero media decompression, zero FTS4 deletes.
+   - **`COMPATIBLE`:** skips unchanged media by byte size, skips already-imported messages in memory (preserving cross-boundary duplicate detection), and appends only the new messages.
+   - **`INCOMPATIBLE`:** falls back safely to a full import in a fresh room and swaps atomically after parsing succeeds.
+3. **Stream & Index in Room:** new messages stream from Rust to Kotlin in **2,000-row batches** with throttled progress updates (250 ms), indexed by `(room_id, sequence_index)` and synced into SQLite **FTS4** for instant offline search.
+4. **Read, Search & Analyze:** open any room right where you left off, jump directly to search results or back to the newest message, preview attachments locally, and inspect SQLite-backed conversation statistics.
 
-WaVault adopts **MVVM + Clean Architecture + Modularization** with Single-Activity Navigation Compose (`@Serializable` type-safe routes) and Dagger Hilt DI:
+## Two ways to import
+
+- **Direct from WhatsApp (`ACTION_SEND` / `ACTION_SEND_MULTIPLE`):** in WhatsApp, open *Export chat* (with or without media) and share directly to **WaVault**.
+- **From local storage (SAF):** open WaVault and choose a `.zip` archive (with media) or a standalone `.txt` transcript (plus optional sibling media files).
+
+### Automatic replace by contact, chat, or group name
+
+When you re-export an updated chat with the same name, WaVault automatically updates the existing archive instead of creating duplicates:
+
+- Strips WhatsApp export prefixes (case-insensitive English and Indonesian, e.g. `WhatsApp Chat with`, `WhatsApp Chat -`, `Chat WhatsApp dengan`) and trailing copy counters like `(1)`, `(2)`, or `- copy` while preserving 4-digit years such as `(2025)`.
+- Generic fallback titles (`_chat.txt`, `import_0`, or `"Imported Chat"`) **never** auto-replace another room. If a renamed `.zip` contains a named transcript (e.g. `Chat WhatsApp dengan Budi.txt`), WaVault reads the name from that transcript.
+- Keeps your per-room bubble alignment setting (`mySenderName`) across full replaces and never deletes old data if extraction or parsing fails.
+- Full-replace cleanup of old media directories runs asynchronously in the background after commit.
+
+> **Caveat:** If you replace an archive exported *with media* using a newer export *without media*, the delta probe treats the media-count mismatch as `INCOMPATIBLE` and runs a full replace, which removes the previous room's media folder. Two different contacts that share the exact same display name cannot be distinguished from filename alone.
+
+## Features
+
+| Area | What it does |
+| :--- | :--- |
+| **Vault Home** | Lists imported rooms with message counts, media folder sizes, timestamps, atomic rename/delete (DB + local media), live `WorkManager` import progress, and adaptive tablet/foldable list-detail layout. |
+| **Archive Viewer** | Reversed timeline backed by Paging `3.5.3` + Room (`ORDER BY sequence_index DESC`), grouped sender bubbles, sticky date headers (`Hari ini`, `Kemarin`, `id-ID`), edited/omitted/deleted placeholders, owner identity matching (`Saya` / phone number), persistent scroll position (`chat_scroll_positions`), and animated jump-to-bottom shortcut. |
+| **Media & Document Viewers** | Photos & stickers (`Coil 3` with EXIF-aware aspect ratios and pinch-to-zoom), inline voice notes & videos (`Media3 ExoPlayer`), offline `PdfRenderer` viewer (`.pdf`), inline text viewer (`.txt`, `.csv`, `.json`, `.xml`, `.md`, `.log`, `.kt`, `.java`, `.html`), `.vcf` contact cards with decoded Base64 photos, `.apk` risk prompt, and least-privilege `FileProvider` handoff. |
+| **Offline Search** | Instant full-text search via Room **FTS4** (`FtsQuerySanitizer`) with room, sender, media type, and date filters, highlighted snippets, and exact jump-to-message scrolling. |
+| **Vault Insights** | On-device SQLite aggregations (message totals, text vs. media ratio, top senders, 24-hour activity, day-of-week breakdown, 12-month trend) plus opt-in **ML Kit Entity Extraction** (*Info Penting*: dates, phones, URLs, emails, addresses) with jump-to-source message. |
+| **Settings & Lock** | Material 3 grouped settings backed by DataStore Preferences: owner phone/display name, theme mode (System/Light/Dark), Material You dynamic color, font scale (`0.85x–1.30x`), and `BiometricPrompt` lock (`BIOMETRIC_STRONG \| DEVICE_CREDENTIAL`). |
+
+## Under the hood
 
 ```text
 WaVault/
-├── app/                   # Application shell, Hilt root, MainActivity, NavHost & type-safe routes
+├── app/                   # Application shell, Hilt root, MainActivity, NavHost, SAF/Share importer & settings
 ├── core/
-│   ├── model/             # Pure Kotlin domain models & parser contracts (JVM)
-│   ├── native/            # Rust + UniFFI native ZIP extractor, transcript parser & SHA-256 dedup (Android)
-│   ├── database/          # Room database, Entities, FTS4, DAOs & PagingSource (Android)
-│   ├── datastore/         # DataStore Preferences for vault settings & privacy flags (Android)
-│   ├── media/             # Local media file storage & Media3 ExoPlayer helpers (Android)
+│   ├── model/             # Pure Kotlin domain models, formatters, vCard parser, link safety analyzer (JVM)
+│   ├── native/            # Rust + UniFFI Android bridge, JNA @aar packaging, Hilt binding & generated FFI
+│   ├── database/          # Room v2 DB (chat_rooms, chat_messages, chat_messages_fts, chat_scroll_positions)
+│   ├── datastore/         # DataStore Preferences for theme, scale, identity & biometric lock
+│   ├── media/             # Local media helpers & shared Media3 ExoPlayer controller
 │   └── ui/                # WaVaultTheme, WaVaultMotion, TonalCard, ChatBubbleSurface, EmptyStateView
-└── feature/
-    ├── home/              # Vault room list, import trigger, and navigation entrypoints
-    ├── chatdetail/        # Paged chat timeline, sender switching, and shared header transition
-    ├── search/            # Offline FTS4 search screen and result jump triggers
-    └── analytics/         # Conversation metrics & ML Kit entity breakdown screen
+├── feature/
+│   ├── home/              # Vault room list, import trigger, rename/delete & WorkManager progress banner
+│   ├── chatdetail/        # Paged timeline, scroll restore, jump-to-bottom & AttachmentViewerScreen
+│   ├── search/            # Offline FTS4 search & filtered jump triggers
+│   └── analytics/         # SQLite chat statistics & ML Kit entity extraction
+├── rust/wavault_core/     # Pure-Rust UniFFI crate (zip, sha2, chrono, chrono-tz, regex)
+└── docs/brand/            # Original WaVault SVG mark
 ```
 
----
+### What runs in Rust vs. SQLite & Kotlin
 
-## 5. Local Database Schema (Room + FTS4)
+- **Rust (`rust/wavault_core/` — 7 exported UniFFI functions):**
+  - `zip_extract.rs`: `extract_whatsapp_zip`, `extract_whatsapp_zip_incremental`, `extract_whatsapp_transcript_only` — raw Zip Slip/symlink checks, `__MACOSX` skip, 64 KB buffered streaming.
+  - `parser.rs` & `date_parse.rs`: `parse_whatsapp_transcript`, `parse_whatsapp_transcript_from`, `probe_whatsapp_delta`, `parse_whatsapp_timestamp_millis` — 12+ Android/iOS timestamp formats, `chrono-tz` + fixed-offset fallback, multiline merge, media classification, and delta anchor verification.
+  - `dedup.rs`: consecutive same-minute, same-sender duplicate suppression using case-insensitive filenames, lazy memoized SHA-256 hashing (canonical path-contained), and omitted-media placeholder normalization.
+- **SQLite & Kotlin:**
+  - Room v2 (`WaVaultDatabase`, `MIGRATION_1_2`) stores `chat_rooms`, `chat_messages`, `chat_messages_fts`, and `chat_scroll_positions` (isolated table so scroll writes never trigger `HomeViewModel` directory scans).
+  - Analytics counts (`COUNT(*)`, `GROUP BY`, `strftime`) execute natively inside SQLite's C engine rather than copying rows across FFI.
+  - UI, navigation, `Paging 3.5.3`, `WorkManager`, `Coil 3`, `Media3`, and `BiometricPrompt` stay pure Kotlin + Jetpack Compose.
 
-Implemented local persistence schema in `:core:database` (`WaVaultDatabase`, version `1`):
+**Toolchain:** AGP `9.0.1` · Kotlin `2.3.20` · KSP `2.3.12` · Gradle `9.1.0` · JVM `17` · Compose BOM `2025.12.01` · Paging `3.5.3` · Room `2.7.2` · Hilt `2.60.1` · UniFFI `0.33.0` · `cargo-ndk 4.1.2` · NDK `27.0.12077973`.
 
-- **`chat_rooms`**: `id` (PK), `title`, `my_sender_name`, `message_count`, `last_message_preview`, `last_message_epoch`, `media_dir_path`, `created_at_epoch`.
-- **`chat_messages`**: `id` (PK), `room_id` (FK → `chat_rooms.id` `ON DELETE CASCADE`), `sequence_index`, `timestamp_raw`, `timestamp_epoch`, `sender`, `content`, `media_relative_path`, `media_type`, with composite indexes `(room_id, sequence_index)` and `(room_id, timestamp_epoch)`.
-- **`chat_messages_fts`**: `@Fts4(contentEntity = ChatMessageEntity::class)` indexing `sender` and `content` for instant offline full-text queries (`MATCH`).
+## Privacy & security
 
----
+- **Offline storage:** transcripts and extracted media live exclusively under app-private `filesDir/chats/<roomId>/` with `android:allowBackup="false"`.
+- **Safe archive handling:** rejects blank entries, leading `/` or `\`, parent traversal (`..`), Windows drive-prefixed tricks (`C:...`), symlinks, and canonical escapes outside `destDir` before writing bytes.
+- **Least privilege:** enforces `content://` URIs at the import boundary, exports only `MainActivity`, uses `PendingIntent.FLAG_IMMUTABLE` on foreground notifications, and shares files via `FileProvider` with an explicit confirmation dialog before opening `.apk` attachments.
+- **Link inspection:** tapping a URL inside a chat opens an offline risk dialog (`LinkSafetyAnalyzer`) before handing off to a browser.
+- **Vault lock:** `BiometricPrompt` is guarded by `BiometricManager.canAuthenticate(...)` to avoid lockout on devices without configured credentials.
+- **Permission transparency:** `com.google.mlkit:entity-extraction` transitively merges `INTERNET` / `ACCESS_NETWORK_STATE` solely for its one-time ~12 MB model download when running *Info Penting*. No chat text is uploaded.
 
-## 6. Quality, Performance & Security Standards
+## Get started
 
-- **Zero Main-Thread I/O & Main-Thread ExoPlayer**: Parsing, ZIP extraction, Room queries, and ML Kit extraction execute off the Main thread via `Dispatchers.IO` / `Dispatchers.Default` and `WorkManager`; shared `ExoPlayer` calls are confined to `Dispatchers.Main.immediate`.
-- **OOM-Safe Streaming & Zip Slip Protection**: Large `.zip` archives and `.txt` files are streamed via `BufferedReader` (`batchSize = 500`) + `ZipInputStream` with strict canonical path traversal rejection (`SecurityException`), `content://` URI scheme enforcement, and atomic rollback on failure.
-- **Privacy & Merged Permissions**: `android:allowBackup="false"`, `MainActivity` is the sole exported component, `PendingIntent.FLAG_IMMUTABLE` on foreground notifications, and `BiometricPrompt` lock protected against lockouts via `BiometricManager.canAuthenticate(...)`. Note that `com.google.mlkit:entity-extraction` transitively merges `INTERNET` / `ACCESS_NETWORK_STATE` strictly for its one-time ~12 MB model download when scanning Info Penting; no chat messages leave the device.
-- **Accessibility & Insets**: Explicit `contentDescription` / semantics on interactive elements, proper edge-to-edge system bar contrast (`SystemBarStyle`), and IME inset handling.
+### Prerequisites
 
----
+- **JDK 17** and **Android SDK** (`compileSdk = 36`, `minSdk = 26`, **NDK `27.0.12077973`**)
+- **Rust** (`rustup`) with Android targets and `cargo-ndk`:
 
-## 7. Verification Gates, CI/CD Releases & Optional Signing
+```sh
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+cargo install cargo-ndk --locked --version 4.1.2
+```
 
-Run all verification checks from the project root using the Gradle wrapper (also enforced via `.github/workflows/android-ci.yml`):
+### Build and verify
 
-```powershell
+```sh
+git clone https://github.com/anantyan/WaVault.git
+cd WaVault
+
+# 1. Test the Rust engine
 cargo test --manifest-path rust/wavault_core/Cargo.toml
-.\gradlew.bat :core:native:buildRustLibs --console=plain
-.\gradlew.bat :core:model:test :core:native:testDebugUnitTest testDebugUnitTest assembleDebug assembleRelease lint --console=plain
+
+# 2. Build Android .so libraries (arm64-v8a, armeabi-v7a, x86_64) & UniFFI Kotlin bindings
+./gradlew :core:native:buildRustLibs --console=plain
+
+# 3. Run unit tests, Android Lint, and build Debug + Release APKs
+./gradlew :core:model:test :core:native:testDebugUnitTest :app:testDebugUnitTest testDebugUnitTest lint assembleDebug assembleRelease --console=plain
 ```
 
-### Automated GitHub Actions CI/CD & Auto-Tagging
-Every push to `main` (and manual `workflow_dispatch` trigger) runs `.github/workflows/android-ci.yml`:
-1. **`verify` job**: Runs `cargo test`, builds Rust `.so` libraries + UniFFI bindings via `:core:native:buildRustLibs`, then runs `:core:model:test`, `:core:native:testDebugUnitTest`, `testDebugUnitTest`, and Android `lint`.
-2. **`build-and-release` job**:
-   - Reads the latest `v*.*.*` git tag and automatically computes the next semantic version (`v1.0.0` initially, then bumping `patch` by default — or `minor`/`major` via manual workflow dispatch) with monotonic `versionCode = MAJOR * 10000 + MINOR * 100 + PATCH`.
-   - Builds both `assembleDebug` and `assembleRelease` (`WaVault-<tag>-debug.apk` and `WaVault-<tag>-release.apk`) plus `SHA256SUMS.txt`.
-   - Uploads APK artifacts, pushes the annotated version tag (`refs/tags/vX.Y.Z`), and creates a GitHub Release with attached APKs and generated release notes.
-3. **Optional Production Release Signing Secrets** (Repository Settings → Secrets and variables → Actions):
-   - `SIGNING_KEYSTORE_BASE64`: Base64-encoded `.jks`/`.keystore` file.
-   - `SIGNING_KEYSTORE_PASSWORD`: Keystore password.
-   - `SIGNING_KEY_ALIAS`: Signing key alias.
-   - `SIGNING_KEY_PASSWORD`: Signing key password.
-   - When unset, `assembleRelease` falls back to debug signing so CI APKs remain directly installable on test devices.
+On Windows PowerShell, replace `./gradlew` with `.\gradlew.bat`. If NDK is not auto-detected, export `ANDROID_NDK_HOME` pointing to your NDK `27.x` folder first.
 
-### Optional Firebase Crashlytics & Performance Monitoring
-WaVault builds out-of-the-box without requiring `google-services.json`. To enable Firebase Crashlytics and Performance Monitoring in your own release environment:
-1. Register `com.anantyan.wavault` in Firebase Console and place `google-services.json` inside `app/`.
-2. Add the `com.google.gms.google-services`, `com.google.firebase.crashlytics`, and `com.google.firebase.firebase-perf` plugins + `firebase-bom` dependencies (`firebase-crashlytics`, `firebase-perf`) to `gradle/libs.versions.toml` and `app/build.gradle.kts`.
-3. Never commit `google-services.json` or signing keystores to version control.
+## Status
 
----
+> [!IMPORTANT]
+> **Status:** Active development. What works today and current known limitations:
+>
+> - **Works today:** SAF & WhatsApp Share Sheet import (`.zip` / `.txt`), Rust UniFFI extraction + streaming parser + SHA-256 duplicate suppression + delta/incremental replace, Room v2 + `MIGRATION_1_2` + FTS4 offline search, Paging `3.5.3` bounded cache with per-room scroll restoration and jump-to-bottom button, local media/PDF/vCard/text viewers, SQLite chat insights, ML Kit entity extraction, Material 3 dynamic theming, adaptive two-pane layout, and biometric lock.
+> - **Known limits:**
+>   - `exportSchema` is currently `false` on `WaVaultDatabase`; future schema changes must be verified manually against the generated `WaVaultDatabase_Impl`.
+>   - Delta replace checks the first message, last 5 messages, and media count — edits to older messages in the middle of an archive are not detected unless a full replace runs.
+>   - Background cleanup of replaced media directories is best-effort; if the OS kills the process immediately after commit, an orphan folder could remain.
+>   - `net.java.dev.jna:jna@aar` also packages `libjnidispatch.so` for legacy ABIs (`armeabi`, `mips`, `mips64`, `x86`, ~532 KB total) until `abiFilters` are configured.
+>   - Firebase Crashlytics / Performance Monitoring are not enabled by default; WaVault builds cleanly without `google-services.json`.
 
-## 8. License
+## Downloads
 
-Released under the **MIT License** — see [LICENSE](LICENSE) for details.
+Pre-built APKs are published on GitHub Releases via [`.github/workflows/android-ci.yml`](.github/workflows/android-ci.yml). Check the [latest release](https://github.com/anantyan/WaVault/releases/latest) or browse [all releases](https://github.com/anantyan/WaVault/releases).
+
+| Asset | Notes |
+| :--- | :--- |
+| `WaVault-<ver>-release.apk` | Minified & resource-shrunk release build (R8 enabled). Falls back to debug signing when signing secrets are not set. |
+| `WaVault-<ver>-debug.apk` | Debuggable build for local inspection and testing. |
+| `SHA256SUMS.txt` | SHA-256 checksums for every APK in the release. |
+
+Verify a downloaded APK:
+
+```sh
+sha256sum -c SHA256SUMS.txt
+```
+
+### Automated CI/CD & optional release signing
+
+Every push to `main` (and manual `workflow_dispatch` with `patch` / `minor` / `major` bump) runs two jobs:
+1. **`verify`:** Rust unit tests (`cargo test`), cached `cargo-ndk 4.1.2`, `:core:native:buildRustLibs`, Kotlin unit tests, and Android Lint.
+2. **`build-and-release`:** computes the next semantic version tag (`vX.Y.Z`, monotonic `versionCode = MAJOR*10000 + MINOR*100 + PATCH`), builds both APKs + `SHA256SUMS.txt`, uploads artifacts, pushes the tag, and publishes a GitHub Release.
+
+To sign releases with your own keystore, add these repository secrets under **Settings → Secrets and variables → Actions** (never commit keystores to Git):
+- `SIGNING_KEYSTORE_BASE64`
+- `SIGNING_KEYSTORE_PASSWORD`
+- `SIGNING_KEY_ALIAS`
+- `SIGNING_KEY_PASSWORD`
+
+## License
+
+Released under the [MIT License](LICENSE).
+
+Screenshots show synthetic sample conversations created for documentation.
+
+<p align="center">
+  <img src="docs/brand/wavault-icon.svg" width="28" height="28" alt="WaVault"><br>
+  <sub>Built with Kotlin, Jetpack Compose, Room, and Rust (UniFFI).</sub>
+</p>
