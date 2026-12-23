@@ -18,3 +18,13 @@
 -keep enum com.anantyan.wavault.core.model.AttachmentViewerKind {
     *;
 }
+
+# R8 full mode strips no-arg constructors when library consumer rules omit member blocks
+# (firebase-components 16.1.0 only ships "-keep class * implements ComponentRegistrar").
+-keep class * implements com.google.firebase.components.ComponentRegistrar {
+    public <init>();
+    java.util.List getComponents();
+}
+-keep class * implements com.google.android.datatransport.runtime.backends.BackendFactory {
+    public <init>();
+}

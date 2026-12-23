@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,10 +30,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FolderZip
-import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -91,9 +87,9 @@ private val INDONESIAN_INTEGER_FORMAT: ThreadLocal<NumberFormat> = ThreadLocal.w
 @Composable
 fun HomeScreen(
     onOpenRoom: (Long) -> Unit,
-    onOpenSearch: () -> Unit,
-    onOpenAnalytics: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenSearch: () -> Unit = {},
+    onOpenAnalytics: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     selectedRoomId: Long? = null,
     onRoomDeleted: (Long) -> Unit = {},
@@ -128,10 +124,7 @@ fun HomeScreen(
     Scaffold(
         modifier = modifier.fillMaxSize(),
         snackbarHost = {
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier.navigationBarsPadding(),
-            )
+            SnackbarHost(hostState = snackbarHostState)
         },
         topBar = {
             TopAppBar(
@@ -151,26 +144,6 @@ fun HomeScreen(
                     containerColor = MaterialTheme.colorScheme.surface,
                     titleContentColor = MaterialTheme.colorScheme.onSurface,
                 ),
-                actions = {
-                    IconButton(onClick = onOpenSearch) {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = "Cari pesan di arsip",
-                        )
-                    }
-                    IconButton(onClick = onOpenAnalytics) {
-                        Icon(
-                            imageVector = Icons.Rounded.Insights,
-                            contentDescription = "Buka analitik arsip",
-                        )
-                    }
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(
-                            imageVector = Icons.Rounded.Settings,
-                            contentDescription = "Buka pengaturan",
-                        )
-                    }
-                },
             )
         },
         floatingActionButton = {

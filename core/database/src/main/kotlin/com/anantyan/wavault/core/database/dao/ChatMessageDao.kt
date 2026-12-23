@@ -25,6 +25,23 @@ data class TimeBucketCount(
     val count: Int,
 )
 
+data class ChatDateSpan(
+    val firstEpoch: Long?,
+    val lastEpoch: Long?,
+)
+
+data class MessageScanRow(
+    val id: Long,
+    @ColumnInfo(name = "room_id")
+    val roomId: Long,
+    @ColumnInfo(name = "sequence_index")
+    val sequenceIndex: Int,
+    @ColumnInfo(name = "timestamp_epoch")
+    val timestampEpoch: Long,
+    val sender: String?,
+    val content: String,
+)
+
 data class ChatMessageSearchRow(
     val id: Long,
     @ColumnInfo(name = "room_id")
@@ -243,4 +260,53 @@ interface ChatMessageDao {
         """,
     )
     suspend fun getRecentMessagesForExtraction(roomId: Long?, limit: Int = 400): List<ChatMessageEntity>
+
+    @Query(
+        """
+        SELECT MIN(timestamp_epoch) AS firstEpoch, MAX(timestamp_epoch) AS lastEpoch
+        FROM chat_messages
+        WHERE (:roomId IS NULL OR room_id = :roomId) AND timestamp_epoch > 0
+        """,
+    )
+    suspend fun getDateSpan(roomId: Long?): ChatDateSpan?
+
+    @Query(
+        """
+        SELECT * FROM chat_messages
+        WHERE (:roomId IS NULL OR room_id = :roomId) AND LENGTH(TRIM(content)) > 0
+        ORDER BY timestamp_epoch ASC, sequence_index ASC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getEarliestMessagesForSummary(roomId: Long?, limit: Int = 80): List<ChatMessageEntity>
+
+    @Query(
+        """
+        SELECT id, room_id, sequence_index, timestamp_epoch, sender, content
+        FROM chat_messages
+        WHERE room_id = :roomId AND sequence_index > :afterSequenceIndex
+        ORDER BY sequence_index ASC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getMessagesBatchAfterSequence(
+        roomId: Long,
+        afterSequenceIndex: Int,
+        limit: Int = 2000,
+    ): List<MessageScanRow>
+
+    @Query(
+        """
+        SELECT id, room_id, sequence_index, timestamp_epoch, sender, content
+        FROM chat_messages
+        WHERE (:roomId IS NULL OR room_id = :roomId) AND id < :beforeId
+        ORDER BY id DESC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getMessagesBatchBeforeId(
+        roomId: Long?,
+        beforeId: Long,
+        limit: Int = 2000,
+    ): List<MessageScanRow>
 }

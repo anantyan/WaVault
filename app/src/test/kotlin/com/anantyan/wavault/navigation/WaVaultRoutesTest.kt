@@ -50,4 +50,17 @@ class WaVaultRoutesTest {
             assertEquals(route, decoded)
         }
     }
+
+    @Test
+    fun bottomTabs_exposeFourTopLevelDestinationsWithGlobalSearchScope() {
+        val tabs = WaVaultBottomTab.entries
+        assertEquals(4, tabs.size)
+        assertEquals(listOf("Arsip", "Cari", "Analitik", "Setelan"), tabs.map { it.label })
+
+        val searchTabRoute = tabs.first { it == WaVaultBottomTab.SEARCH }.route as SearchRoute
+        assertNull(searchTabRoute.roomId)
+
+        val scopedSearchRoute = SearchRoute(roomId = 15L)
+        assertEquals(15L, scopedSearchRoute.roomId)
+    }
 }

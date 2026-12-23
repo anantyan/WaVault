@@ -42,23 +42,28 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +71,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.anantyan.wavault.core.model.ChatRoom
@@ -73,6 +79,7 @@ import com.anantyan.wavault.core.model.MediaType
 import com.anantyan.wavault.core.ui.component.EmptyStateView
 import com.anantyan.wavault.core.ui.component.TonalCard
 import com.anantyan.wavault.core.ui.motion.WaVaultMotion
+import com.anantyan.wavault.core.ui.theme.LocalWaVaultDarkTheme
 import com.anantyan.wavault.core.ui.theme.tabular
 import java.text.DateFormat
 import java.util.Date
@@ -82,17 +89,27 @@ import java.util.Date
 fun AnalyticsScreen(
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
+    showBackButton: Boolean = true,
     onOpenMessage: (roomId: Long, messageId: Long) -> Unit = { _, _ -> },
     viewModel: AnalyticsViewModel = hiltViewModel(),
 ) {
     val rooms by viewModel.rooms.collectAsStateWithLifecycle()
     val selectedRoomId by viewModel.selectedRoomId.collectAsStateWithLifecycle()
     val stats by viewModel.stats.collectAsStateWithLifecycle()
+    val summaryState by viewModel.summaryState.collectAsStateWithLifecycle()
     val extractionState by viewModel.extractionState.collectAsStateWithLifecycle()
     val selectedCategory by viewModel.selectedCategory.collectAsStateWithLifecycle()
     val infoItems by viewModel.filteredInfoItems.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+
+    LaunchedEffect(selectedRoomId, rooms.size) {
+        if (selectedRoomId != null && rooms.isNotEmpty() &&
+            (summaryState.phase == SummaryPhase.IDLE || summaryState.roomScopeId != selectedRoomId)
+        ) {
+            viewModel.summarizeChat()
+        }
+    }
 
     LaunchedEffect(selectedTab, selectedRoomId) {
         if (selectedTab == 1 && extractionState.phase == ExtractionPhase.IDLE) {
@@ -112,11 +129,13 @@ fun AnalyticsScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Kembali",
-                        )
+                    if (showBackButton) {
+                        IconButton(onClick = onNavigateBack) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Kembali",
+                            )
+                        }
                     }
                 },
             )
@@ -162,8 +181,13 @@ fun AnalyticsScreen(
             ) { tabIndex ->
                 if (tabIndex == 0) {
                     ChatStatsTab(
+                        selectedRoomId = selectedRoomId,
                         stats = stats,
+                        summaryState = summaryState,
                         hasRooms = rooms.isNotEmpty(),
+                        onRefreshSummary = { viewModel.summarizeChat(force = true) },
+                        onDownloadGenAi = viewModel::downloadGenAiAndResummarize,
+                        onCancelGenAiDownload = viewModel::cancelGenAiDownload,
                         bottomPadding = innerPadding.calculateBottomPadding(),
                     )
                 } else {
@@ -202,6 +226,7 @@ private fun RoomScopeSelector(
             label = { Text("Semua Arsip") },
             border = null,
             colors = tonalFilterChipColors(),
+            modifier = Modifier.testTag("room_chip_all"),
         )
         rooms.forEach { room ->
             FilterChip(
@@ -216,6 +241,7 @@ private fun RoomScopeSelector(
                 },
                 border = null,
                 colors = tonalFilterChipColors(),
+                modifier = Modifier.testTag("room_chip_${room.id}"),
             )
         }
     }
@@ -223,8 +249,13 @@ private fun RoomScopeSelector(
 
 @Composable
 private fun ChatStatsTab(
+    selectedRoomId: Long?,
     stats: ChatStatsSummary,
+    summaryState: ChatSummaryUiState,
     hasRooms: Boolean,
+    onRefreshSummary: () -> Unit,
+    onDownloadGenAi: () -> Unit,
+    onCancelGenAiDownload: () -> Unit,
     bottomPadding: Dp,
 ) {
     if (stats.isLoading) {
@@ -259,6 +290,17 @@ private fun ChatStatsTab(
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (selectedRoomId != null) {
+            item(key = "chat_summary", contentType = "chat_summary") {
+                ChatSummaryCard(
+                    summaryState = summaryState,
+                    onRefresh = onRefreshSummary,
+                    onDownloadGenAi = onDownloadGenAi,
+                    onCancelDownload = onCancelGenAiDownload,
+                )
+            }
+        }
+
         item(key = "hero_total", contentType = "hero_total") {
             TonalCard(
                 modifier = Modifier.fillMaxWidth(),
@@ -350,6 +392,249 @@ private fun ChatStatsTab(
         if (stats.monthlyTrend.isNotEmpty()) {
             item(key = "monthly", contentType = "monthly") {
                 MonthlyTrendCard(buckets = stats.monthlyTrend)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ChatSummaryCard(
+    summaryState: ChatSummaryUiState,
+    onRefresh: () -> Unit,
+    onDownloadGenAi: () -> Unit,
+    onCancelDownload: () -> Unit,
+) {
+    val summary = summaryState.summary
+    var expanded by rememberSaveable(summary?.scopeTitle, summary?.longText) {
+        mutableStateOf(false)
+    }
+    val isBusy = summaryState.phase == SummaryPhase.LOADING ||
+        summaryState.phase == SummaryPhase.DOWNLOADING_MODEL
+    val isDarkTheme = LocalWaVaultDarkTheme.current
+    val summaryContainerColor = if (isDarkTheme) {
+        lerp(
+            MaterialTheme.colorScheme.surfaceContainer,
+            MaterialTheme.colorScheme.surfaceContainerHigh,
+            0.6f,
+        )
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLowest
+    }
+
+    TonalCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("summary_card"),
+        containerColor = summaryContainerColor,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(WaVaultMotion.standardSpring()),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Summarize",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = summary?.let { "Ringkasan • ${it.scopeTitle}" } ?: "Ringkasan Obrolan",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    summary?.let { current ->
+                        val sourceLabel = when (current.source) {
+                            SummaryEngineSource.GEMINI_NANO -> "Gemini Nano"
+                            SummaryEngineSource.LOCAL_ON_DEVICE -> "On-Device"
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(8.dp),
+                        ) {
+                            Text(
+                                text = sourceLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onRefresh,
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("summary_refresh_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Perbarui ringkasan",
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+
+            when (summaryState.phase) {
+                SummaryPhase.IDLE, SummaryPhase.LOADING -> {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Text(
+                        text = if (summaryState.totalProgressCount > 0 &&
+                            summaryState.scannedProgressCount < summaryState.totalProgressCount
+                        ) {
+                            "Memindai ${formatIndonesianCount(summaryState.scannedProgressCount)} / ${formatIndonesianCount(summaryState.totalProgressCount)} pesan…"
+                        } else {
+                            "Merangkum seluruh obrolan di perangkat…"
+                        },
+                        style = MaterialTheme.typography.bodySmall.tabular,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                SummaryPhase.DOWNLOADING_MODEL -> {
+                    if (summaryState.downloadTotalBytes > 0L) {
+                        val fraction = (summaryState.downloadProgressBytes.toFloat() /
+                            summaryState.downloadTotalBytes.toFloat()).coerceIn(0f, 1f)
+                        LinearProgressIndicator(
+                            progress = { fraction },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    Text(
+                        text = if (summaryState.downloadTotalBytes > 0L) {
+                            "Mengunduh model Gemini Nano (${formatDownloadMb(summaryState.downloadProgressBytes)} / ${formatDownloadMb(summaryState.downloadTotalBytes)})…"
+                        } else {
+                            "Mengunduh model Gemini Nano on-device…"
+                        },
+                        style = MaterialTheme.typography.bodySmall.tabular,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(
+                        onClick = onCancelDownload,
+                        modifier = Modifier.testTag("summary_cancel_download_button"),
+                    ) {
+                        Text("Batalkan Unduhan")
+                    }
+                }
+
+                SummaryPhase.ERROR -> {
+                    Text(
+                        text = summaryState.errorMessage ?: "Gagal merangkum percakapan.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    Button(onClick = onRefresh) {
+                        Text("Coba Lagi")
+                    }
+                }
+
+                SummaryPhase.READY -> {
+                    if (summary != null) {
+                        Text(
+                            text = summary.longText,
+                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = if (expanded) Int.MAX_VALUE else 6,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("summary_long_text"),
+                        )
+
+                        if (summary.longText.length > 360) {
+                            TextButton(
+                                onClick = { expanded = !expanded },
+                            ) {
+                                Text(if (expanded) "Ringkas" else "Baca selengkapnya")
+                            }
+                        }
+
+                        if (summary.keyTopics.isNotEmpty()) {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                summary.keyTopics.forEach { topic ->
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        shape = RoundedCornerShape(8.dp),
+                                    ) {
+                                        Text(
+                                            text = "#$topic",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = if (summary.analyzedMessageCount >= summary.totalMessageCount) {
+                                "Menganalisis seluruh ${formatIndonesianCount(summary.totalMessageCount)} pesan • 100% di perangkat"
+                            } else {
+                                "Menganalisis ${formatIndonesianCount(summary.analyzedMessageCount)} dari ${formatIndonesianCount(summary.totalMessageCount)} pesan • 100% di perangkat"
+                            },
+                            style = MaterialTheme.typography.labelSmall.tabular,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+
+                        if (summary.genAiAvailability == GenAiAvailability.DOWNLOADABLE) {
+                            FilledTonalButton(onClick = onDownloadGenAi) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Tingkatkan dengan Gemini Nano")
+                            }
+                        } else if (summary.genAiAvailability == GenAiAvailability.DOWNLOADING) {
+                            FilledTonalButton(onClick = onDownloadGenAi) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Pantau Unduhan Gemini Nano")
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -776,7 +1061,7 @@ private fun ImportantInfoTab(
                         modifier = Modifier.size(20.dp),
                     )
                     Text(
-                        text = "Pemindaian dilakukan lokal di perangkat via ML Kit Entity Extraction. Koneksi internet hanya dipakai satu kali untuk mengunduh model bahasa (~12 MB); isi chat tidak pernah dikirim ke server.",
+                        text = "Pemindaian berjalan lokal di perangkat menggunakan ML Kit Entity Extraction dengan cadangan pemindai offline; isi chat tidak pernah dikirim ke server.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -817,10 +1102,17 @@ private fun ImportantInfoTab(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val statusText = when (extractionState.phase) {
-                    ExtractionPhase.IDLE -> "Siap memindai hingga 400 pesan terbaru"
-                    ExtractionPhase.LOADING -> "Memindai pesan di perangkat…"
-                    ExtractionPhase.READY ->
+                    ExtractionPhase.IDLE -> "Siap memindai seluruh pesan arsip"
+                    ExtractionPhase.LOADING -> if (extractionState.scannedMessageCount > 0) {
+                        "Memindai ${formatIndonesianCount(extractionState.scannedMessageCount)} pesan di perangkat…"
+                    } else {
+                        "Memindai seluruh pesan di perangkat…"
+                    }
+                    ExtractionPhase.READY -> if (extractionState.isCapped) {
+                        "${formatIndonesianCount(items.size)} item terbaru (maks. 500) dari ${formatIndonesianCount(extractionState.scannedMessageCount)} pesan"
+                    } else {
                         "${formatIndonesianCount(items.size)} item dari ${formatIndonesianCount(extractionState.scannedMessageCount)} pesan"
+                    }
                     ExtractionPhase.ERROR -> "Pemindaian gagal"
                 }
                 Text(
