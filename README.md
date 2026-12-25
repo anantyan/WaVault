@@ -15,7 +15,7 @@
   <img alt="Android 8.0+ (API 26–36)" src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026%E2%80%9336)-3ddc84?style=flat-square&logo=android&logoColor=white">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-3a3a3a?style=flat-square">
   <br>
-  <a href="https://github.com/anantyan/WaVault/actions/workflows/android-ci.yml"><img alt="Android CI/CD" src="https://github.com/anantyan/WaVault/actions/workflows/android-ci.yml/badge.svg"></a>
+  <a href="https://github.com/anantyan/WaVault/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/anantyan/WaVault/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/anantyan/WaVault/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/anantyan/WaVault?style=flat-square&color=28665E"></a>
 </p>
 
