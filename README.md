@@ -5,14 +5,15 @@
 <h1 align="center">WaVault</h1>
 
 <p align="center">
-  <b>Keep, read, search, and analyze exported WhatsApp chats completely on your phone.</b><br>
-  An offline-first Android archive viewer built with Kotlin + Jetpack Compose<br>
+  <b>Offline-first Android digital forensics &amp; WhatsApp chat archive analysis tool.</b><br>
+  Keep, read, search, and preserve exported chats completely on-device — built with Kotlin + Jetpack Compose<br>
   and a native Rust (UniFFI) engine for safe extraction, fast streaming parsing, and delta updates.
 </p>
 
 <p align="center">
   <img alt="Kotlin + Rust (UniFFI)" src="https://img.shields.io/badge/Kotlin%20%2B%20Rust-UniFFI%200.33-b7410e?style=flat-square&logo=rust">
   <img alt="Android 8.0+ (API 26–36)" src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026%E2%80%9336)-3ddc84?style=flat-square&logo=android&logoColor=white">
+  <img alt="Digital Forensics" src="https://img.shields.io/badge/Focus-Digital%20Forensics-28665E?style=flat-square">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-3a3a3a?style=flat-square">
   <br>
   <a href="https://github.com/anantyan/WaVault/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/anantyan/WaVault/actions/workflows/ci.yml/badge.svg"></a>
@@ -20,6 +21,7 @@
 </p>
 
 <p align="center">
+  <a href="#digital-forensics--field-use-cases">Forensics use cases</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#two-ways-to-import">Two ways to import</a> ·
   <a href="#features">Features</a> ·
@@ -86,6 +88,14 @@
 </p>
 
 <br>
+
+## Digital Forensics &amp; Field Use Cases
+
+WaVault is designed as a standalone tool for **mobile digital forensics, incident response, and offline WhatsApp archive analysis**, keeping all evidence strictly on-device:
+
+- **Offline WhatsApp Archive Triage &amp; Preservation:** Zero cloud upload, safe ZIP extraction, and atomic/non-destructive replace keep exported `.zip` and `.txt` chat archives intact on the examiner's device without mutating prior records on parse failure.
+- **Deterministic Deduplication &amp; Evidence Search:** Lazy memoized SHA-256 duplicate filtering, indexed SQLite FTS4 search with room/sender/media/date filters, and opt-in on-device ML Kit entity extraction for dates, phone numbers, and URLs accelerate timeline review.
+- **Air-Gapped Evidence Hygiene:** Disables cloud backups (`allowBackup="false"`), enforces strict Zip Slip and symlink rejection, validates `content://` URIs at the import boundary, flags suspicious links offline (`LinkSafetyAnalyzer`), and protects access with Biometric / Device Credential lock.
 
 ## How it works
 
