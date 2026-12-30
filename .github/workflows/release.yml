@@ -129,16 +129,27 @@ jobs:
           echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "Computed release version: ${TAG} (versionCode=${VERSION_CODE})"
 
-      - name: Decode optional release keystore
+      - name: Decode required release keystore
         env:
           KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          if [ -n "${KEYSTORE_B64:-}" ]; then
-            KEYSTORE_FILE="${RUNNER_TEMP}/wavault-release.jks"
-            printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_FILE"
-            echo "SIGNING_KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
+          MISSING=""
+          [ -z "${KEYSTORE_B64:-}" ] && MISSING="${MISSING} SIGNING_KEYSTORE_BASE64"
+          [ -z "${SIGNING_KEYSTORE_PASSWORD:-}" ] && MISSING="${MISSING} SIGNING_KEYSTORE_PASSWORD"
+          [ -z "${SIGNING_KEY_ALIAS:-}" ] && MISSING="${MISSING} SIGNING_KEY_ALIAS"
+          [ -z "${SIGNING_KEY_PASSWORD:-}" ] && MISSING="${MISSING} SIGNING_KEY_PASSWORD"
+          if [ -n "$MISSING" ]; then
+            echo "::error::Missing required official signing secrets:${MISSING}"
+            exit 1
           fi
+          KEYSTORE_FILE="${RUNNER_TEMP}/wavault-release.jks"
+          printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_FILE"
+          test -s "$KEYSTORE_FILE"
+          echo "SIGNING_KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
 
       - name: Build Debug and Release APKs
         env:
@@ -147,9 +158,28 @@ jobs:
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
           ./gradlew assembleDebug assembleRelease \
+            -PrequireReleaseSigning=true \
             -PversionCode=${{ steps.version.outputs.version_code }} \
             -PversionName=${{ steps.version.outputs.version_name }} \
             --no-daemon --console=plain
+
+      - name: Verify official APK signature (apksigner)
+        id: verify_sig
+        run: |
+          set -euo pipefail
+          APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -maxdepth 2 -name apksigner -type f | sort -V | tail -n 1)"
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner not found under ${ANDROID_HOME}/build-tools"
+            exit 1
+          fi
+          VERIFY_OUT="$("$APKSIGNER" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk)"
+          echo "$VERIFY_OUT"
+          if echo "$VERIFY_OUT" | grep -q "CN=Android Debug"; then
+            echo "::error::Release APK is signed with Android Debug certificate!"
+            exit 1
+          fi
+          CERT_SHA256="$(echo "$VERIFY_OUT" | grep -m1 'SHA-256 digest:' | awk -F': ' '{print $2}' | tr -d '[:space:]')"
+          echo "cert_sha256=${CERT_SHA256}" >> "$GITHUB_OUTPUT"
 
       - name: Prepare release assets
         run: |
@@ -157,9 +187,6 @@ jobs:
           TAG="${{ steps.version.outputs.tag }}"
           mkdir -p dist
           RELEASE_APK="app/build/outputs/apk/release/app-release.apk"
-          if [ ! -f "$RELEASE_APK" ]; then
-            RELEASE_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
-          fi
           cp "$RELEASE_APK" "dist/WaVault-${TAG}-release.apk"
           cp "app/build/outputs/apk/debug/app-debug.apk" "dist/WaVault-${TAG}-debug.apk"
           (cd dist && sha256sum *.apk > SHA256SUMS.txt)
@@ -175,12 +202,15 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.version.outputs.tag }}
+          CERT_SHA256: ${{ steps.verify_sig.outputs.cert_sha256 }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "$TAG" -m "Release $TAG"
           git push origin "refs/tags/${TAG}"
+          NOTES="Official signed release build for WaVault ${TAG}."$'\n\n'"Signing Certificate SHA-256: \`${CERT_SHA256}\`"
           gh release create "$TAG" dist/* \
             --title "WaVault $TAG" \
+            --notes "$NOTES" \
             --generate-notes

@@ -22,6 +22,14 @@ android {
         !releaseStorePassword.isNullOrBlank() &&
         !releaseKeyAlias.isNullOrBlank() &&
         !releaseKeyPassword.isNullOrBlank()
+    val requireReleaseSigning = providers.gradleProperty("requireReleaseSigning")
+        .orNull?.equals("true", ignoreCase = true) == true
+    if (requireReleaseSigning && !hasReleaseSigning) {
+        throw GradleException(
+            "Official release signing is required (-PrequireReleaseSigning=true), " +
+                "but SIGNING_KEYSTORE_PATH / SIGNING_KEYSTORE_PASSWORD / SIGNING_KEY_ALIAS / SIGNING_KEY_PASSWORD are missing.",
+        )
+    }
 
     defaultConfig {
         applicationId = "com.anantyan.wavault"
