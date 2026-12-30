@@ -180,6 +180,10 @@ jobs:
           fi
           CERT_SHA256="$(echo "$VERIFY_OUT" | grep -m1 'SHA-256 digest:' | awk -F': ' '{print $2}' | tr -d '[:space:]')"
           echo "cert_sha256=${CERT_SHA256}" >> "$GITHUB_OUTPUT"
+          if ! unzip -p app/build/outputs/apk/release/app-release.apk assets/adi-registration.properties | cmp -s - app/src/main/assets/adi-registration.properties; then
+            echo "::error::Missing or mismatched assets/adi-registration.properties in release APK!"
+            exit 1
+          fi
 
       - name: Prepare release assets
         run: |
